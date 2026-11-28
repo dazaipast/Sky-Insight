@@ -4,7 +4,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
  & $DotNet build src/SkyInsight/SkyInsight.csproj -c Release
  if($LASTEXITCODE -ne 0){throw 'Build failed'}
- $checks=@('Adapters','Connections','Analysis','Audio','CredentialStore','Directory','Regulations','References','Pipeline','Reports','Deployment','Instance','Access','Retention')
+ $checks=@('Adapters','Connections','Analysis','IdAnalysis','TextRoles','Audio','CredentialStore','Directory','Regulations','References','Pipeline','Reports','Deployment','Instance','Access','Retention')
  if($Scale){$checks+='Scale'}
  if($FfmpegDirectory){
   $FfmpegDirectory=(Resolve-Path -LiteralPath $FfmpegDirectory).Path

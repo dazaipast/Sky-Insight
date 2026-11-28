@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="");
 public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
@@ -73,7 +73,7 @@ CREATE TRIGGER IF NOT EXISTS job_list_delete AFTER DELETE ON jobs BEGIN DELETE F
 INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT 1 FROM job_list WHERE job_list.id=jobs.id);
 """;cmd.ExecuteNonQuery();
         while(true){
-            cmd.CommandText="SELECT jobs.id,jobs.rowid,json_remove(jobs.payload,'$.transcript','$.originalTranscript','$.segments','$.regulation','$.audio','$.dialog','$.transcriptReview','$.recordingCoverage') FROM jobs JOIN job_list_dirty ON jobs.id=job_list_dirty.id LIMIT 1";
+            cmd.CommandText="SELECT jobs.id,jobs.rowid,json_remove(jobs.payload,'$.transcript','$.originalTranscript','$.segments','$.regulation','$.audio','$.dialog','$.transcriptReview','$.recordingCoverage','$.textRoleMarkup') FROM jobs JOIN job_list_dirty ON jobs.id=job_list_dirty.id LIMIT 1";
             string id,payload;long position;
             using(var reader=cmd.ExecuteReader()){if(!reader.Read())break;id=reader.GetString(0);position=reader.GetInt64(1);payload=reader.GetString(2);}
             var root=System.Text.Json.Nodes.JsonNode.Parse(payload)!.AsObject();
@@ -347,7 +347,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                     if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
                     AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
                     job=job with {state="analyzing"};Save(job);
-                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references);
+                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);});
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
                     Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});

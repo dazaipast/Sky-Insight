@@ -39,6 +39,7 @@ correctness: "соответствует справочнику", "обнару�
             if(offset<0)throw new InvalidOperationException("Ответ модели содержит цитату, отсутствующую в расшифровке.");
             var lineStart=offset==0?-1:transcript.LastIndexOf((char)10,offset-1);lineStart=lineStart<0?0:lineStart+1;
             var prefix=transcript.Substring(lineStart,offset-lineStart);
+            if(prefix.Length==0){var header=Regex.Match(quote,@"^(?:\[[0-9:]+\] *)?(?:(?:Оператор|Клиент) *: *)?",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);prefix=header.Value;}
             var time=Regex.Match(prefix,@"[[](?:([0-9]+):)?([0-9]{1,2}):([0-9]{2})[]]");
             double? seconds=time.Success?(time.Groups[1].Success?int.Parse(time.Groups[1].Value)*3600:0)+int.Parse(time.Groups[2].Value)*60+int.Parse(time.Groups[3].Value):null;
             var role=Regex.Match(prefix,@"^(?:[[][0-9:]+[]] *)?(Оператор|Клиент) *:",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);

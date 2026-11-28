@@ -41,8 +41,40 @@ foreach(var provider in new[]{"openai","yandex","anthropic","gemini","mistral","
  if(!result.Contains("checks"))throw new Exception("Invalid result");
  Console.WriteLine(provider+" analysis contract OK");
 }
+var strictReply="""{"schemaVersion":"id-analysis-1","topic":"test","summary":"test","reason":"unknown","outcome":"INSUFFICIENT_DATA","conflict":false,"outcomeEvidenceIds":[],"conflictEvidenceIds":[],"checks":[{"requirementId":"source-1","requirementType":"MANDATORY","status":"OBSERVED","explanation":"test","missingInformation":"","evidenceIds":["line-1"],"expectedValue":"","observedValue":"","referenceId":""}]}""";
+var strictCalls=0;
+Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
+ strictCalls++;using var requestBody=JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());var body=requestBody.RootElement;
+ if(body.GetProperty("response_format").GetProperty("type").GetString()!="json_schema"||!body.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean())throw new Exception("Strict schema not requested");
+ using var input=JsonDocument.Parse(body.GetProperty("messages")[1].GetProperty("content").GetString()!);
+ if(input.RootElement.GetProperty("requirements")[0].GetProperty("id").GetString()!="source-1"||input.RootElement.GetProperty("utterances")[0].GetProperty("id").GetString()!="line-1")throw new Exception("Immutable IDs missing");
+ return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=strictReply}}}});
+}));
+var strictResult=await Connections.Analyze(new Connection("id-test","ID test","compatible","dialog","https://approved.example/v1","test-model","","synthetic-key",true,true,idAnalysis:true),"Оператор: test","test requirement");
+if(strictCalls!=1||!strictResult.Contains("wireVersion"))throw new Exception("Strict analysis missing or retried");
+Console.WriteLine("Strict ID wire: schema requested, IDs preserved, result adapted without paid retry OK");
+var roleSource="Оператор: test";string cachedRoles="";var roleCalls=0;
+Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
+ roleCalls++;using var body=JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+ var name=body.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString();
+ var reply=name=="text_role_markup"?JsonSerializer.Serialize(new{parts=new[]{new{lineId="line-1",start=0,end=roleSource.Length,role="operator",reason="Synthetic"}}}):strictReply.Replace("line-1","line-1-part-1");
+ return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=reply}}}});
+}));
+var roleConnection=new Connection("role-test","Roles","compatible","dialog","https://approved.example/v1","test-model","","synthetic-key",true,true,idAnalysis:true,textRoles:true);
+var roleResult=await Connections.Analyze(roleConnection,roleSource,"test requirement",roleMarkupSaved:markup=>cachedRoles=markup);
+if(roleCalls!=2||cachedRoles.Length==0||!roleResult.Contains("textRoleMarkup"))throw new Exception("Two-stage analysis missing or roles not cached");
+await Connections.Analyze(roleConnection,roleSource,"test requirement",textRoleMarkup:cachedRoles);
+if(roleCalls!=3)throw new Exception("Cached role assignment was paid twice");
+Console.WriteLine("Text role wire: two ordered requests, persisted markup, cached reuse and no text-role promotion OK");
 var file=Path.Combine(Path.GetTempPath(),"synthetic-"+Guid.NewGuid()+".ogg");File.WriteAllBytes(file,new byte[]{0,1,2});
 try{
+ Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(_=>JsonSerializer.Serialize(new{text="Здравствуйте. Цена 2,5 тысячи рублей. Вам подходит?"})));
+ var serverPlain=await Connections.TranscribeDetailed(new Connection("gigaam-fixture","Server STT","compatible","audio","https://approved.example/v1","gigaam-v3-e2e-rnnt","","synthetic-key",true,true),file);
+ var units=AnalysisContract.Utterances(serverPlain.text);using(var meta=JsonDocument.Parse(serverPlain.segments)){
+  if(units.Length!=3||meta.RootElement.GetArrayLength()!=3||!serverPlain.text.Contains("2,5"))throw new Exception("Plain transcript numbering changed content or lost rows");
+  foreach(var row in meta.RootElement.EnumerateArray())if(row.GetProperty("startSeconds").ValueKind!=JsonValueKind.Null||row.GetProperty("role").GetString()!="")throw new Exception("Plain server output fabricated roles/timestamps");
+ }
+ Console.WriteLine("Server plain transcript: stable numbered fragments, decimal preserved, unknown time/roles OK");
  foreach(var provider in new[]{"openai","yandex","salute","google","deepgram","assembly","azure","local"}){
   var endpoint=provider switch{"openai"=>"https://api.openai.com/v1","yandex"=>"https://stt.api.cloud.yandex.net/speech/v1","salute"=>"https://smartspeech.sber.ru/rest/v1","google"=>"https://speech.googleapis.com/v1","deepgram"=>"https://api.deepgram.com/v1","assembly"=>"https://api.assemblyai.com/v2","azure"=>"https://test.api.cognitive.microsoft.com",_=>"http://127.0.0.1:8080/v1"};
   var connection=new Connection("test","test",provider,"audio",endpoint,"general","","synthetic-key",true,true);
