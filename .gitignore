@@ -2,9 +2,7 @@
 **/obj/
 dist/
 release/
-handoff/*.zip
-handoff/*.zip.sha256
 tools/
-installer/prerequisites/*.exe
+installer/
 *.user
 *.suo

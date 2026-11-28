@@ -29,14 +29,17 @@ dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-con
 
 ## Проверки
 
-tests/Adapters.Check: синтетические контракты API.
-tests/Pipeline.Check: SQLite-конвейер, версии/правки, повтор, восстановление, бекап и XLSX.
-tests/CredentialStore.Check: Windows DPAPI.
-scripts/ui-check.cjs: браузерные экраны и формы.
-scripts/connections-native-check.cjs: WebView2 и настройки в EXE.
+dotnet run --project tests/Adapters.Check -c Release
+dotnet run --project tests/Analysis.Check -c Release
+dotnet run --project tests/Pipeline.Check -c Release
+dotnet run --project tests/CredentialStore.Check -c Release
+dotnet run --project tests/Reports.Check -c Release
+dotnet run --project tests/Regulations.Check -c Release
+dotnet run --project tests/Directory.Check -c Release
+dotnet run --project tests/Deployment.Check -c Release
+dotnet run --project tests/Instance.Check -c Release
 
-Действующие ключи провайдеров в репозиторий не включены. Синтетические проверки не заменяют интеграционные тесты и проверку качества русских звонков.
-Незавершённые требования перечислены в docs/IMPLEMENTATION_STATUS.md. Установщик Inno Setup включён в релиз; FFmpeg пока не поставляется.
+Действующие ключи провайдеров в репозиторий не включены. Синтетические проверки не заменяют интеграционные тесты и проверку качества русских звонков. FFmpeg в приложение не входит.
 
 
 Начиная с 0.2.3 повторный запуск активирует уже открытое окно. Старые версии нужно закрыть через «Выход» в трее перед запуском новой.
