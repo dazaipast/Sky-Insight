@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Collections.Generic;
 using System.Net.Http;
@@ -21,6 +22,7 @@ public sealed class Connections
     internal static Connection? OAuthSource;
     public static string CurrentSegments=>string.IsNullOrWhiteSpace(SegmentBox.Value)?"[]":SegmentBox.Value!;
     private readonly CredentialStore vault;
+    public Func<Connection,string,string,string,string?,string>? RememberCheck;
     public Connections(string? storagePath=null) => vault=new(storagePath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyInsight", "connections.dat"));
     private readonly SemaphoreSlim mutex = new(1,1);
     public List<Connection> Read() => vault.Read().Values.Select(v => JsonSerializer.Deserialize<Connection>(v.Key)!).ToList();
@@ -74,9 +76,11 @@ public sealed class Connections
             if(action=="connections.check"){
                 if(!old.enabled)throw new InvalidOperationException("Сначала включите подключение.");
                 if(old.kind=="audio")throw new InvalidOperationException("Проверка аудио выполняется на выбранном учебном файле через «Проверить на файле». Файл будет отправлен выбранному сервису.");
-                var reply=await Analyze(old,"Это синтетический тест. Оператор: Добрый день, компания Север, меня зовут Анна. Клиент: Спасибо, я согласен.","Оператор должен представиться.");
+                const string sample="Это синтетический тест. Оператор: Добрый день, компания Север, меня зовут Анна. Клиент: Спасибо, я согласен.";
+                var reply=await Analyze(old,sample,"Оператор должен представиться.");
                 if(string.IsNullOrWhiteSpace(reply))throw new InvalidOperationException("Модель вернула пустой результат.");
-                items.Remove(old);items.Add(old with {verified=true});Write(items);return new {message="Пробный анализ выполнен. Подключение проверено."};
+                var jobId=RememberCheck?.Invoke(old with{secret=""},"Пробный анализ · "+old.model,sample,reply,null);
+                items.Remove(old);items.Add(old with {verified=true});Write(items);return new {message="Пробный анализ выполнен. Результат записан в журнал.",jobId};
             }
             if(action=="connections.testAudio"){
                 if(!old.enabled)throw new InvalidOperationException("Подключение отключено.");
@@ -84,8 +88,9 @@ public sealed class Connections
                 if(picker.ShowDialog()!=true)return new {cancelled=true};
                 var text=await Transcribe(old,picker.FileName);
                 if(string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("Речь не распознана.");
+                var jobId=RememberCheck?.Invoke(old with{secret=""},Path.GetFileName(picker.FileName),text,"",picker.FileName);
                 items.Remove(old);items.Add(old with {verified=true});Write(items);
-                return new {message="Распознавание учебного файла выполнено.",transcript=text};
+                return new {message="Распознавание выполнено. Текст записан в журнал.",jobId,transcript=text};
             }
             throw new InvalidOperationException("Неизвестная операция.");
         } finally {mutex.Release();}
@@ -128,6 +133,13 @@ public sealed class Connections
     internal static async Task<JsonDocument> Send(HttpClient client,Connection c,string path,HttpContent? content=null,HttpMethod? method=null)
     {
         var verb=method??HttpMethod.Post;
+        if(content!=null&&content.Headers.ContentLength==null){
+            var type=content.Headers.ContentType?.ToString();
+            var bytes=await content.ReadAsByteArrayAsync(RequestToken.Value);
+            content.Dispose();
+            content=new ByteArrayContent(bytes);
+            if(!string.IsNullOrEmpty(type))content.Headers.TryAddWithoutValidation("Content-Type",type);
+        }
         for(var attempt=0;;attempt++){
             RequestToken.Value.ThrowIfCancellationRequested();
             using var request=new HttpRequestMessage(verb,c.endpoint.TrimEnd('/')+"/"+path.TrimStart('/')){Content=content};
@@ -153,7 +165,11 @@ public sealed class Connections
                         var delay=response.Headers.RetryAfter?.Delta??(response.Headers.RetryAfter?.Date-DateTimeOffset.UtcNow)??TimeSpan.FromMilliseconds(500*Math.Pow(2,attempt));
                         await Task.Delay(Pause((int)Math.Clamp(delay.TotalMilliseconds,0,30000)),RequestToken.Value);continue;
                     }
-                    throw new InvalidOperationException("Ошибка API "+code+". Проверьте ключ, права, модель, лимит и формат файла. Платный запрос автоматически не повторялся.");
+                    var detail="";
+                    try{detail=await response.Content.ReadAsStringAsync(RequestToken.Value);}catch(IOException){}
+                    detail=detail.Replace("\r"," ").Replace("\n"," ").Trim();
+                    if(detail.Length>240)detail=detail.Substring(0,240);
+                    throw new InvalidOperationException("Ошибка API "+code+(detail.Length==0?"":": "+detail)+". Проверьте ключ, права, модель, лимит и формат файла. Платный запрос автоматически не повторялся.");
                 }
                 return JsonDocument.Parse(await response.Content.ReadAsStringAsync(RequestToken.Value));
             }
@@ -179,6 +195,7 @@ public sealed class Connections
     public static async Task<string> Transcribe(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null)
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);if(c.kind!="audio")throw new InvalidOperationException("Нужно подключение распознавания.");
+        if(c.provider is "local" or "compatible")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
         var size=new FileInfo(file).Length;if(size>24*1024*1024)throw new InvalidOperationException("Для этого этапа поддерживаются файлы до 24 МБ.");
         using var client=Client(c);JsonDocument result;
         if(c.provider=="deepgram"){
@@ -215,22 +232,39 @@ public sealed class Connections
             for(var i=0;i<PollLimit;i++){await Task.Delay(Pause(3000),RequestToken.Value);using var state=await Send(client,c,"transcript/"+id,null,HttpMethod.Get);var status=state.RootElement.GetProperty("status").GetString();if(status=="completed"){stage?.Invoke("downloaded");if(state.RootElement.TryGetProperty("utterances",out var utterances)&&utterances.ValueKind==JsonValueKind.Array&&utterances.GetArrayLength()>0)return FormatSegments(utterances,0.001);return Plain(state.RootElement.GetProperty("text").GetString()??"");}if(status=="error")throw new InvalidOperationException("AssemblyAI не смог распознать файл. Идентификатор сохранён, файл заново не отправлялся.");}
             throw new InvalidOperationException("Распознавание ещё выполняется. Повторите получение результата позже.");
         }
-        var multipart=new MultipartFormDataContent();
-        multipart.Add(new StringContent(c.model),"model");
-        if(c.model.Contains("diarize"))multipart.Add(new StringContent("diarized_json"),"response_format");
-        else if(c.model=="whisper-1")multipart.Add(new StringContent("verbose_json"),"response_format");
-        multipart.Add(new StreamContent(File.OpenRead(file)),"file",Path.GetFileName(file));
+        var extension=Path.GetExtension(file).ToLowerInvariant();
+        var audioType=extension switch{".wav"=>"audio/wav",".mp3"=>"audio/mpeg",".ogg"=>"audio/ogg",".m4a"=>"audio/mp4",".flac"=>"audio/flac",_=>"application/octet-stream"};
+        var fields=new List<(string Name,string Value)>{("model",c.model)};
+        if(c.model.Contains("diarize"))fields.Add(("response_format","diarized_json"));
+        else if(c.model=="whisper-1")fields.Add(("response_format","verbose_json"));
+        var bytes=await File.ReadAllBytesAsync(file,RequestToken.Value);
         if(c.provider=="azure"){
-            multipart.Dispose();multipart=new MultipartFormDataContent();
-            multipart.Add(new StreamContent(File.OpenRead(file)),"audio",Path.GetFileName(file));
-            multipart.Add(JsonContent.Create(new{locales=new[]{"ru-RU"}}),"definition");
-            result=await Send(client,c,"speechtotext/transcriptions:transcribe?api-version=2024-11-15",multipart);
+            using var azureForm=new MultipartFormDataContent();
+            var azureAudio=new ByteArrayContent(bytes);azureAudio.Headers.ContentType=new MediaTypeHeaderValue(audioType);
+            azureForm.Add(azureAudio,"audio",Path.GetFileName(file));
+            azureForm.Add(JsonContent.Create(new{locales=new[]{"ru-RU"}}),"definition");
+            result=await Send(client,c,"speechtotext/transcriptions:transcribe?api-version=2024-11-15",azureForm);
             using(result)return Plain(string.Join(" ",result.RootElement.GetProperty("combinedPhrases").EnumerateArray().Select(x=>x.GetProperty("text").GetString())));
         }
-        result=await Send(client,c,"audio/transcriptions",multipart);
+        using var audioBody=FileForm("file","audio"+(extension.Length==0?".bin":extension),audioType,bytes,fields);
+        result=await Send(client,c,"audio/transcriptions",audioBody);
         using(result){if(result.RootElement.TryGetProperty("segments",out var segments)&&segments.ValueKind==JsonValueKind.Array&&segments.GetArrayLength()>0)return FormatSegments(segments,1);return Plain(result.RootElement.GetProperty("text").GetString()??"");}
     }
 
+    private static ByteArrayContent FileForm(string fileField,string fileName,string fileType,byte[] bytes,IReadOnlyList<(string Name,string Value)> fields){
+        var boundary="sky"+Guid.NewGuid().ToString("N");
+        using var body=new MemoryStream();
+        void Text(string value){var data=Encoding.UTF8.GetBytes(value);body.Write(data);}
+        foreach(var field in fields){
+            Text("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+field.Name+"\"\r\n\r\n"+field.Value+"\r\n");
+        }
+        Text("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+fileField+"\"; filename=\""+fileName+"\"\r\nContent-Type: "+fileType+"\r\n\r\n");
+        body.Write(bytes);
+        Text("\r\n--"+boundary+"--\r\n");
+        var content=new ByteArrayContent(body.ToArray());
+        content.Headers.TryAddWithoutValidation("Content-Type","multipart/form-data; boundary="+boundary);
+        return content;
+    }
     private static int Pause(int milliseconds)=>PollPauseMilliseconds>0?PollPauseMilliseconds:milliseconds;
     private sealed record Piece(string id,double? startSeconds,double? endSeconds,string speaker,string role,double? confidence,string defect);
     private static void Remember(IReadOnlyList<(double? Start,double? End,string Speaker,double? Confidence)> items){
