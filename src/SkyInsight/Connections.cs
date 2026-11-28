@@ -12,11 +12,15 @@ using System.Threading.Tasks;
 
 namespace SkyInsight;
 
-public record Connection(string id, string name, string provider, string kind, string endpoint, string model, string folder, string secret, bool approved, bool enabled, bool verified = false, int timeout = 120,string auth="bearer");
+public record Connection(string id, string name, string provider, string kind, string endpoint, string model, string folder, string secret, bool approved, bool enabled, bool verified = false, int timeout = 120,string auth="bearer",bool speakerLabeling=false,bool idAnalysis=false,bool textRoles=false);
+public sealed record TranscriptionResult(string text,string segments);
+public sealed record ConnectionAudit(string id,string connectionId,string action,string actor,string created);
 public sealed class Connections
 {
     private static readonly AsyncLocal<CancellationToken> RequestToken=new();
     private static readonly AsyncLocal<string?> SegmentBox=new();
+    private sealed class SegmentCapture {public string Json="[]";}
+    private static readonly AsyncLocal<SegmentCapture?> ActiveSegments=new();
     internal static int PollLimit=40;
     internal static int PollPauseMilliseconds=0;
     internal static Connection? OAuthSource;
@@ -25,9 +29,19 @@ public sealed class Connections
     public Func<Connection,string,string,string,string?,string>? RememberCheck;
     public Connections(string? storagePath=null) => vault=new(storagePath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyInsight", "connections.dat"));
     private readonly SemaphoreSlim mutex = new(1,1);
-    public List<Connection> Read() => vault.Read().Values.Select(v => JsonSerializer.Deserialize<Connection>(v.Key)!).ToList();
-    internal void Write(List<Connection> items) => vault.Write(items.ToDictionary(c => c.id, c => new Credential(JsonSerializer.Serialize(c), "")));
-    public object List() => Read().Select(c => new { c.id,c.name,c.provider,c.kind,c.endpoint,c.model,c.folder,c.approved,c.enabled,c.verified,c.timeout, hasSecret = c.secret.Length > 0 }).ToArray();
+    private const string AuditPrefix="audit:";
+    public List<Connection> Read() => vault.Read().Where(pair=>!pair.Key.StartsWith(AuditPrefix,StringComparison.Ordinal)).Select(pair => JsonSerializer.Deserialize<Connection>(pair.Value.Key)!).ToList();
+    public ConnectionAudit[] Audit()=>vault.Read().Where(pair=>pair.Key.StartsWith(AuditPrefix,StringComparison.Ordinal)).Select(pair=>JsonSerializer.Deserialize<ConnectionAudit>(pair.Value.Key)!).OrderByDescending(item=>item.created).ToArray();
+    internal void Write(List<Connection> items)=>WriteWithAudit(items,null);
+    private void WriteWithAudit(List<Connection> items,ConnectionAudit? audit){
+        if(items.Any(item=>item.id.StartsWith(AuditPrefix,StringComparison.Ordinal)))throw new InvalidOperationException("Недопустимый идентификатор подключения.");
+        var saved=vault.Read().Where(pair=>pair.Key.StartsWith(AuditPrefix,StringComparison.Ordinal)).ToDictionary(pair=>pair.Key,pair=>pair.Value);
+        foreach(var item in items)saved.Add(item.id,new Credential(JsonSerializer.Serialize(item),""));
+        if(audit!=null)saved.Add(AuditPrefix+audit.id,new Credential(JsonSerializer.Serialize(audit),""));
+        vault.Write(saved);
+    }
+    private void WriteAudited(List<Connection> items,string id,string action)=>WriteWithAudit(items,new(Guid.NewGuid().ToString(),id,action,Environment.UserName,DateTimeOffset.Now.ToString("O")));
+    public object List() => Read().Select(c => new { c.id,c.name,c.provider,c.kind,c.endpoint,c.model,c.folder,c.approved,c.enabled,c.verified,c.timeout,c.auth,c.speakerLabeling,c.idAnalysis,c.textRoles, hasSecret = c.secret.Length > 0 }).ToArray();
     public async Task<object> Handle(string action, JsonElement data)
     {
         await mutex.WaitAsync();
@@ -35,9 +49,10 @@ public sealed class Connections
         {
             var items=Read();
             if(action=="connections.list")return List();
+            if(action=="connections.audit")return Audit();
             var id=data.TryGetProperty("connectionId",out var ident)?ident.GetString():"";
             var old=items.Find(c=>c.id==id);
-            if(action=="connections.delete"){if(old==null)throw new InvalidOperationException("Подключение не найдено.");items.Remove(old);Write(items);return new {message="Подключение удалено."};}
+            if(action=="connections.delete"){if(old==null)throw new InvalidOperationException("Подключение не найдено.");items.Remove(old);WriteAudited(items,old.id,action);return new {message="Подключение удалено."};}
             if(action=="connections.save"||action=="connections.import"){
                 var input=data.GetProperty("connection");
                 var value=JsonSerializer.Deserialize<Connection>(input.GetRawText()) ?? throw new InvalidOperationException("Нет настроек.");
@@ -56,11 +71,14 @@ public sealed class Connections
                 if(string.IsNullOrWhiteSpace(value.name)||string.IsNullOrWhiteSpace(value.model))throw new InvalidOperationException("Укажите название и модель.");
                 if(value.provider=="yandex"&&value.kind=="dialog"&&string.IsNullOrWhiteSpace(value.folder))throw new InvalidOperationException("Укажите ID каталога Yandex Cloud.");
                 if(value.kind!="audio"&&value.kind!="dialog")throw new InvalidOperationException("Выберите назначение.");
+                if(value.textRoles&&!value.idAnalysis)throw new InvalidOperationException("Разметка ролей по тексту требует строгого анализа по ID.");
+                if(value.idAnalysis&&(value.kind!="dialog"||value.provider is not ("openai" or "compatible" or "local")))throw new InvalidOperationException("Строгий анализ по ID доступен для OpenAI-совместимых подключений анализа. Сервер должен поддерживать json_schema.");
+                if(value.speakerLabeling&&(value.provider!="yandex"||value.kind!="audio"||!value.endpoint.TrimEnd('/').EndsWith("/stt/v3")))throw new InvalidOperationException("Разделение голосов этим переключателем поддерживается только SpeechKit v3 для моно записи.");
                 ValidateEndpoint(value);
                 old=items.Find(c=>c.id==value.id);
                 value=value with {id=old?.id??Guid.NewGuid().ToString(),secret=string.IsNullOrEmpty(value.secret)?old?.provider==value.provider?old.secret:"":value.secret,verified=false,timeout=Math.Clamp(value.timeout,15,600)};
                 if(value.provider!="local"&&string.IsNullOrWhiteSpace(value.secret))throw new InvalidOperationException("Добавьте ключ или токен.");
-                items.RemoveAll(c=>c.id==value.id);items.Add(value);Write(items);
+                items.RemoveAll(c=>c.id==value.id);items.Add(value);WriteAudited(items,value.id,action);
                 return new {message="Подключение сохранено. Выполните проверку.",connectionId=value.id};
             }
             if(old==null)throw new InvalidOperationException("Подключение не найдено.");
@@ -80,7 +98,7 @@ public sealed class Connections
                 var reply=await Analyze(old,sample,"Оператор должен представиться.");
                 if(string.IsNullOrWhiteSpace(reply))throw new InvalidOperationException("Модель вернула пустой результат.");
                 var jobId=RememberCheck?.Invoke(old with{secret=""},"Пробный анализ · "+old.model,sample,reply,null);
-                items.Remove(old);items.Add(old with {verified=true});Write(items);return new {message="Пробный анализ выполнен. Результат записан в журнал.",jobId};
+                items.Remove(old);items.Add(old with {verified=true});WriteAudited(items,old.id,action);return new {message="Пробный анализ выполнен. Результат записан в журнал.",jobId};
             }
             if(action=="connections.testAudio"){
                 if(!old.enabled)throw new InvalidOperationException("Подключение отключено.");
@@ -89,7 +107,7 @@ public sealed class Connections
                 var text=await Transcribe(old,picker.FileName);
                 if(string.IsNullOrWhiteSpace(text))throw new InvalidOperationException("Речь не распознана.");
                 var jobId=RememberCheck?.Invoke(old with{secret=""},Path.GetFileName(picker.FileName),text,"",picker.FileName);
-                items.Remove(old);items.Add(old with {verified=true});Write(items);
+                items.Remove(old);items.Add(old with {verified=true});WriteAudited(items,old.id,action);
                 return new {message="Распознавание выполнено. Текст записан в журнал.",jobId,transcript=text};
             }
             throw new InvalidOperationException("Неизвестная операция.");
@@ -175,24 +193,43 @@ public sealed class Connections
             }
         }
     }
-    public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]")
+    public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]",RecordingCoverage? coverage=null,string references="[]",string textRoleMarkup="",Action<string>? roleMarkupSaved=null)
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);using var client=Client(c);
-        if(transcript.Length+regulation.Length>200000)throw new InvalidOperationException("Вход превышает 200 000 символов. Автоматическое обрезание запрещено; разделите материал или выберите подходящий конвейер.");
-        var prompt=JsonSerializer.Serialize(new{transcript,regulation});
+        if(transcript.Length+regulation.Length+references.Length>200000)throw new InvalidOperationException("Вход превышает 200 000 символов. Автоматическое обрезание запрещено; разделите материал или выберите подходящий конвейер.");
+        if(c.idAnalysis&&(c.kind!="dialog"||c.provider is not ("openai" or "compatible" or "local")))throw new InvalidOperationException("Этот провайдер не поддерживает строгий режим JSON Schema в приложении.");
+        if(c.textRoles){
+            if(!string.IsNullOrEmpty(textRoleMarkup)){var cached=System.Text.Json.Nodes.JsonNode.Parse(textRoleMarkup);if(cached?["sourceHash"]?.GetValue<string>()!=TextRoleMarkup.Hash(transcript))textRoleMarkup="";}
+            if(!c.idAnalysis)throw new InvalidOperationException("Разметка текста требует анализа по ID.");
+            if(string.IsNullOrWhiteSpace(textRoleMarkup)){
+                if(TextRoleMarkup.Lines(transcript).Length>500)throw new InvalidOperationException("Слишком много строк для разметки ролей. Текст не обрезан.");
+                using var markup=await Send(client,c,"chat/completions",JsonContent.Create(new{model=c.model,response_format=new{type="json_schema",json_schema=new{name="text_role_markup",strict=true,schema=TextRoleMarkup.Schema()}},messages=new[]{new{role="system",content=TextRoleMarkup.Instruction},new{role="user",content=JsonSerializer.Serialize(new{lines=TextRoleMarkup.Lines(transcript)})}}}));
+                var content=markup.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
+                textRoleMarkup=TextRoleMarkup.Validate(content,transcript,c.model);roleMarkupSaved?.Invoke(textRoleMarkup);
+            }
+            _=TextRoleMarkup.Read(textRoleMarkup,transcript);
+        }
+        var instruction=c.idAnalysis?IdAnalysisContract.Instruction:AnalysisContract.Instruction;
+        var prompt=c.idAnalysis?JsonSerializer.Serialize(new{requirements=IdAnalysisContract.Requirements(regulation),utterances=c.textRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript),references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage}):JsonSerializer.Serialize(new{transcript,utterances=AnalysisContract.Utterances(transcript),regulation,references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage});
         JsonDocument result;
-        if(c.provider=="anthropic")result=await Send(client,c,"messages",JsonContent.Create(new{model=c.model,max_tokens=8192,system=AnalysisContract.Instruction,messages=new[]{new{role="user",content=prompt}}}));
-        else if(c.provider=="gemini")result=await Send(client,c,"models/"+Uri.EscapeDataString(c.model)+":generateContent",JsonContent.Create(new{systemInstruction=new{parts=new[]{new{text=AnalysisContract.Instruction}}},contents=new[]{new{parts=new[]{new{text=prompt}}}},generationConfig=new{responseMimeType="application/json"}}));
-        else result=await Send(client,c,"chat/completions",JsonContent.Create(new{model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=AnalysisContract.Instruction},new{role="user",content=prompt}}}));
+        if(c.provider=="anthropic")result=await Send(client,c,"messages",JsonContent.Create(new{model=c.model,max_tokens=8192,system=instruction,messages=new[]{new{role="user",content=prompt}}}));
+        else if(c.provider=="gemini")result=await Send(client,c,"models/"+Uri.EscapeDataString(c.model)+":generateContent",JsonContent.Create(new{systemInstruction=new{parts=new[]{new{text=instruction}}},contents=new[]{new{parts=new[]{new{text=prompt}}}},generationConfig=new{responseMimeType="application/json"}}));
+        else if(c.idAnalysis)result=await Send(client,c,"chat/completions",JsonContent.Create(new{response_format=new{type="json_schema",json_schema=new{name="sky_insight_analysis",strict=true,schema=IdAnalysisContract.Schema()}},model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}}));
+        else result=await Send(client,c,"chat/completions",JsonContent.Create(new{model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}}));
         using(result){
             string text=c.provider=="anthropic"?string.Join("\n",result.RootElement.GetProperty("content").EnumerateArray().Where(x=>x.TryGetProperty("text",out _)).Select(x=>x.GetProperty("text").GetString())):
                 c.provider=="gemini"?string.Join("\n",result.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").EnumerateArray().Select(x=>x.GetProperty("text").GetString())):
                 result.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
             text=text.Trim();if(text.StartsWith("```")){var first=text.IndexOf((char)10);var last=text.LastIndexOf("```");if(first>=0&&last>first)text=text.Substring(first+1,last-first-1);}
-            return AnalysisContract.Validate(text,transcript,regulation,segments);
+            return c.idAnalysis?IdAnalysisContract.Validate(text,transcript,regulation,segments,coverage,references,c.textRoles?textRoleMarkup:""):AnalysisContract.Validate(text,transcript,regulation,segments,coverage,references);
         }
     }
-    public static async Task<string> Transcribe(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null)
+    public static async Task<TranscriptionResult> TranscribeDetailed(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null,double? durationSeconds=null){
+        var previous=ActiveSegments.Value;var capture=new SegmentCapture();ActiveSegments.Value=capture;
+        try{return new(await Transcribe(c,file,remoteCreated,remoteId,cancellationToken,stage,durationSeconds),capture.Json);}
+        finally{ActiveSegments.Value=previous;}
+    }
+    public static async Task<string> Transcribe(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null,double? durationSeconds=null)
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);if(c.kind!="audio")throw new InvalidOperationException("Нужно подключение распознавания.");
         if(c.provider is "local" or "compatible")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
@@ -206,18 +243,18 @@ public sealed class Connections
             return await YandexAsync(c,file,client,remoteCreated,remoteId,stage);
         }
         if(c.provider=="yandex"){
-            if(Path.GetExtension(file).ToLowerInvariant()!=".ogg"||size>1024*1024)throw new InvalidOperationException("Синхронный SpeechKit: OGG/Opus до 1 МБ и 30 секунд. Для длинных звонков нужен асинхронный адаптер.");
+            if(Path.GetExtension(file).ToLowerInvariant()!=".ogg"||size>1024*1024||durationSeconds>30)throw new InvalidOperationException("Синхронный SpeechKit: OGG/Opus до 1 МБ и 30 секунд. Для длинных звонков нужен асинхронный адаптер.");
             result=await Send(client,c,"stt:recognize?lang=ru-RU&format=oggopus",new StreamContent(File.OpenRead(file)));
             using(result)return Plain(result.RootElement.GetProperty("result").GetString()??"");
         }
         if(c.provider=="salute"){
-            if(!string.IsNullOrEmpty(remoteId)||size>2000000)return await SaluteAsync(c,file,client,remoteCreated,stage,remoteId);
+            if(!string.IsNullOrEmpty(remoteId)||size>2000000||durationSeconds>60)return await SaluteAsync(c,file,client,remoteCreated,stage,remoteId);
             var content=new StreamContent(File.OpenRead(file));content.Headers.ContentType=new MediaTypeHeaderValue(Path.GetExtension(file)==".wav"?"audio/x-wav":"audio/ogg");
             result=await Send(client,c,"speech:recognize",content);using(result)return Plain(string.Join(" ",result.RootElement.GetProperty("result").EnumerateArray().Select(x=>x.GetString())));
         }
         if(c.provider=="google"){
-            if(size>10*1024*1024)throw new InvalidOperationException("Google синхронно: до 10 МБ и одной минуты.");
-            result=await Send(client,c,"speech:recognize",JsonContent.Create(new{config=new{languageCode="ru-RU",enableAutomaticPunctuation=true,model=c.model},audio=new{content=Convert.ToBase64String(await File.ReadAllBytesAsync(file,RequestToken.Value))}}));
+            if(size>10*1024*1024||durationSeconds>60)throw new InvalidOperationException("Google синхронно: до 10 МБ и одной минуты.");
+            result=await Send(client,c,"speech:recognize",new Base64AudioContent(file,"{\"config\":"+JsonSerializer.Serialize(new{languageCode="ru-RU",enableAutomaticPunctuation=true,model=c.model})+",\"audio\":{\"content\":\"","\"}}"));
             using(result)return Plain(string.Join(" ",result.RootElement.GetProperty("results").EnumerateArray().Select(x=>x.GetProperty("alternatives")[0].GetProperty("transcript").GetString())));
         }
         if(c.provider=="assembly"){
@@ -269,8 +306,21 @@ public sealed class Connections
     private sealed record Piece(string id,double? startSeconds,double? endSeconds,string speaker,string role,double? confidence,string defect);
     private static void Remember(IReadOnlyList<(double? Start,double? End,string Speaker,double? Confidence)> items){
         SegmentBox.Value=JsonSerializer.Serialize(items.Select((item,index)=>new Piece("seg-"+(index+1),item.Start,item.End,item.Speaker,"",item.Confidence,"")).ToArray());
+        if(ActiveSegments.Value is { } capture)capture.Json=SegmentBox.Value;
     }
-    private static string Plain(string text){Remember(new[]{((double?)null,(double?)null,"",(double?)null)});return text;}
+    private static string Plain(string text){
+        var normalized=text.Replace("\r\n","\n").Replace('\r','\n').Trim();
+        // Plain API output has no speaker turns. Split only for referencing, never infer roles/timestamps.
+        if(!normalized.Contains('\n'))normalized=string.Join(Environment.NewLine,System.Text.RegularExpressions.Regex.Split(normalized,@"(?<=[.!?])\s+(?=[А-ЯЁA-Z])"));
+        var lines=normalized.Replace("\r\n","\n").Split('\n');
+        Remember(lines.Select(_=>((double?)null,(double?)null,"не определён",(double?)null)).ToArray());
+        return normalized;
+    }
+    private static void NormalizeTimes(ref double? start,ref double? end){
+        if(start.HasValue&&(!double.IsFinite(start.Value)||start.Value<0||start.Value>=TimeSpan.MaxValue.TotalSeconds))start=null;
+        if(end.HasValue&&(!double.IsFinite(end.Value)||end.Value<0||end.Value>=TimeSpan.MaxValue.TotalSeconds))end=null;
+        if(start.HasValue&&end.HasValue&&end.Value<start.Value){start=null;end=null;}
+    }
     private static string FormatSegments(JsonElement segments,double secondsPerUnit,string textProperty="text")
     {
         var pieces=new List<(double? Start,double? End,string Speaker,double? Confidence,string Text)>();
@@ -278,11 +328,13 @@ public sealed class Connections
         foreach(var segment in segments.EnumerateArray()){
             double? start=segment.TryGetProperty("start",out var at)&&at.ValueKind==JsonValueKind.Number?at.GetDouble()*secondsPerUnit:null;
             double? end=segment.TryGetProperty("end",out var until)&&until.ValueKind==JsonValueKind.Number?until.GetDouble()*secondsPerUnit:null;
+            NormalizeTimes(ref start,ref end);
             var speaker=segment.TryGetProperty("speaker",out var sp)?sp.ToString():"не определён";
             double? confidence=segment.TryGetProperty("confidence",out var score)&&score.ValueKind==JsonValueKind.Number?score.GetDouble():null;
             var text=segment.TryGetProperty(textProperty,out var t)?t.GetString()??"":"";
             pieces.Add((start,end,speaker,confidence,text));
-            lines.Add("["+TimeSpan.FromSeconds(start??0).ToString(@"mm\:ss")+"] Участник "+speaker+": "+text);
+            var mark=start.HasValue?TimeSpan.FromSeconds(start.Value).ToString(@"hh\:mm\:ss"):"??:??";
+            lines.Add("["+mark+"] Участник "+speaker+": "+text);
         }
         if(pieces.Count==0)return Plain("");
         Remember(pieces.Select(piece=>(piece.Start,piece.End,piece.Speaker,piece.Confidence)).ToArray());
@@ -293,10 +345,8 @@ public sealed class Connections
         if(string.IsNullOrEmpty(id)){
             var format=Path.GetExtension(file).ToLowerInvariant() switch{".wav"=>"WAV",".ogg"=>"OGG_OPUS",".mp3"=>"MP3",_=>throw new InvalidOperationException("SpeechKit v3 принимает WAV PCM16, OGG/Opus или MP3. Преобразуйте M4A/FLAC перед отправкой.")};
             stage?.Invoke("sent");
-            using var created=await Send(client,c,"recognizeFileAsync",JsonContent.Create(new{
-                content=Convert.ToBase64String(await File.ReadAllBytesAsync(file,RequestToken.Value)),
-                recognitionModel=new{model=c.model,audioFormat=new{containerAudio=new{containerAudioType=format}},languageRestriction=new{restrictionType="WHITELIST",languageCode=new[]{"ru-RU"}}}
-            }));
+            var recognitionModel=new{model=c.model,audioFormat=new{containerAudio=new{containerAudioType=format}},languageRestriction=new{restrictionType="WHITELIST",languageCode=new[]{"ru-RU"}}};
+            using var created=await Send(client,c,"recognizeFileAsync",new Base64AudioContent(file,"{\"recognitionModel\":"+JsonSerializer.Serialize(recognitionModel)+(c.speakerLabeling?",\"speakerLabeling\":{\"speakerLabeling\":\"SPEAKER_LABELING_ENABLED\"}":"")+",\"content\":\"","\"}"));
             id=created.RootElement.GetProperty("id").GetString()??throw new InvalidOperationException("Не получен ID удалённой операции. Повтор может создать вторую платную операцию и автоматически не отправлен.");
             remoteCreated?.Invoke(id);
         }
@@ -313,27 +363,33 @@ public sealed class Connections
         Auth(request,c);using var response=await client.SendAsync(request,RequestToken.Value);
         if(!response.IsSuccessStatusCode)throw new InvalidOperationException("Не удалось получить расшифровку SpeechKit. Повторите получение результата. Файл заново не отправлялся.");
         stage?.Invoke("downloaded");
-        var lines=(await response.Content.ReadAsStringAsync(RequestToken.Value)).Split((char)10,StringSplitOptions.RemoveEmptyEntries);
-        var spoken=new List<string>();
-        var pieces=new List<(double? Start,double? End,string Speaker,double? Confidence)>();
-        foreach(var line in lines){
-            using var json=JsonDocument.Parse(line);var root=json.RootElement;
-            if(root.TryGetProperty("result",out var inner))root=inner;
-            JsonElement update;
-            if(root.TryGetProperty("finalRefinement",out var refinement)&&refinement.TryGetProperty("normalizedText",out update)){}
-            else if(!root.TryGetProperty("final",out update))continue;
-            if(!update.TryGetProperty("alternatives",out var alternatives)||alternatives.GetArrayLength()==0)continue;
-            var alt=alternatives[0];var text=alt.GetProperty("text").GetString()??"";
-            var start=alt.TryGetProperty("startTimeMs",out var at)?at.ToString():"0";double.TryParse(start,out var milliseconds);
-            var channel=update.TryGetProperty("channelTag",out var tag)?tag.ToString():"?";
-            double? confidence=alt.TryGetProperty("confidence",out var score)&&score.ValueKind==JsonValueKind.Number?score.GetDouble():null;
-            spoken.Add("["+TimeSpan.FromMilliseconds(milliseconds).ToString(@"mm\:ss")+"] Канал "+channel+": "+text);
-            pieces.Add((milliseconds/1000d,(double?)null,channel,confidence));
-        }
-        if(pieces.Count==0)return Plain(string.Join(Environment.NewLine,spoken));
-        Remember(pieces);
-        return string.Join(Environment.NewLine,spoken);
+        return ParseYandexRecognition(await response.Content.ReadAsStringAsync(RequestToken.Value));
     }
+    internal static string ParseYandexRecognition(string content){
+        var pieces=new Dictionary<string,(double? Start,double? End,string Speaker,double? Confidence,string Text)>();
+        foreach(var line in content.Split('\n',StringSplitOptions.RemoveEmptyEntries)){
+            using var json=JsonDocument.Parse(line);var root=json.RootElement;if(root.TryGetProperty("result",out var inner))root=inner;
+            JsonElement update;string? index=null;
+            if(root.TryGetProperty("finalRefinement",out var refinement)&&refinement.TryGetProperty("normalizedText",out update)){
+                if(refinement.TryGetProperty("finalIndex",out var refinedIndex))index=refinedIndex.ToString();
+            }else if(root.TryGetProperty("final",out update)){
+                if(root.TryGetProperty("audioCursors",out var cursors)&&cursors.TryGetProperty("finalIndex",out var finalIndex))index=finalIndex.ToString();
+            }else continue;
+            if(!update.TryGetProperty("alternatives",out var alternatives)||alternatives.GetArrayLength()==0)continue;
+            var alt=alternatives[0];var text=alt.GetProperty("text").GetString()??"";if(text.Length==0)continue;
+            double? Number(string field){if(!alt.TryGetProperty(field,out var value))return null;return double.TryParse(value.ToString(),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var number)&&double.IsFinite(number)?number:null;}
+            var start=Number("startTimeMs")/1000d;var end=Number("endTimeMs")/1000d;
+            if(start<0||end<0||end<start||start>=TimeSpan.MaxValue.TotalSeconds||end>=TimeSpan.MaxValue.TotalSeconds)throw new InvalidOperationException("SpeechKit вернул неверные временные границы.");
+            var channel=update.TryGetProperty("channelTag",out var tag)?tag.ToString():root.TryGetProperty("channelTag",out tag)?tag.ToString():"?";
+            var key=channel+":"+(index??(start.HasValue?"time-"+start.Value.ToString("R",System.Globalization.CultureInfo.InvariantCulture):"unknown-"+pieces.Count));
+            pieces[key]=(start,end,channel,Number("confidence"),text);
+        }
+        var ordered=pieces.Values.OrderBy(piece=>piece.Start??double.MaxValue).ToArray();
+        if(ordered.Length==0)return Plain("");
+        Remember(ordered.Select(piece=>(piece.Start,piece.End,piece.Speaker,piece.Confidence)).ToArray());
+        return string.Join(Environment.NewLine,ordered.Select(piece=>(piece.Start.HasValue?"["+TimeSpan.FromSeconds(piece.Start.Value).ToString(@"hh\:mm\:ss")+"] ":"")+"Канал "+piece.Speaker+": "+piece.Text));
+    }
+
     private static async Task<string> SaluteAsync(Connection c,string file,HttpClient client,Action<string>? remoteCreated,Action<string>? stage,string remoteId)
     {
         var fileId="";var taskId="";
@@ -389,7 +445,8 @@ public sealed class Connections
             else if(!hasChildren&&element.TryGetProperty("text",out var raw)&&raw.ValueKind==JsonValueKind.String)text=raw.GetString();
             if(!string.IsNullOrWhiteSpace(text)){
                 var speaker=element.TryGetProperty("speaker_id",out var speakerId)?speakerId.ToString():element.TryGetProperty("channel",out var channel)?channel.ToString():"";
-                pieces.Add((ReadSeconds(element,"start"),ReadSeconds(element,"end"),speaker,null,text!));
+                var start=ReadSeconds(element,"start");var end=ReadSeconds(element,"end");NormalizeTimes(ref start,ref end);
+                pieces.Add((start,end,speaker,null,text!));
             }
             if(element.TryGetProperty("results",out var nested))Walk(nested);
             else if(element.TryGetProperty("channels",out var channels))Walk(channels);
@@ -397,7 +454,7 @@ public sealed class Connections
         Walk(root);
         if(pieces.Count==0)return Plain("");
         var lines=pieces.Select(piece=>{
-            var mark=piece.Start.HasValue?TimeSpan.FromSeconds(piece.Start.Value).ToString(@"mm\:ss"):"??:??";
+            var mark=piece.Start.HasValue?TimeSpan.FromSeconds(piece.Start.Value).ToString(@"hh\:mm\:ss"):"??:??";
             var who=piece.Speaker.Length==0?"не определён":piece.Speaker;
             return "["+mark+"] Участник "+who+": "+piece.Text;
         });
@@ -413,4 +470,28 @@ public sealed class Connections
         return double.TryParse(text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var plain)?plain:null;
     }
 
+}
+
+
+internal sealed class Base64AudioContent : HttpContent
+{
+    private readonly string file;
+    private readonly byte[] prefix,suffix;
+    private readonly long size;
+    public Base64AudioContent(string file,string prefix,string suffix){
+        this.file=file;this.prefix=System.Text.Encoding.UTF8.GetBytes(prefix);this.suffix=System.Text.Encoding.UTF8.GetBytes(suffix);size=new FileInfo(file).Length;
+        Headers.ContentType=new MediaTypeHeaderValue("application/json");
+    }
+    protected override bool TryComputeLength(out long length){length=prefix.Length+((size+2)/3)*4+suffix.Length;return true;}
+    protected override Task SerializeToStreamAsync(Stream stream,System.Net.TransportContext? context)=>SerializeToStreamAsync(stream,context,CancellationToken.None);
+    protected override async Task SerializeToStreamAsync(Stream stream,System.Net.TransportContext? context,CancellationToken token){
+        await using var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous|FileOptions.SequentialScan);
+        if(input.Length!=size)throw new InvalidOperationException("Размер аудио изменился перед отправкой.");
+        await stream.WriteAsync(prefix,token);
+        using(var transform=new System.Security.Cryptography.ToBase64Transform())
+        await using(var base64=new System.Security.Cryptography.CryptoStream(stream,transform,System.Security.Cryptography.CryptoStreamMode.Write,true)){
+            await input.CopyToAsync(base64,65536,token);await base64.FlushFinalBlockAsync(token);
+        }
+        await stream.WriteAsync(suffix,token);
+    }
 }

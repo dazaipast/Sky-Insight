@@ -16,23 +16,28 @@ public static class AudioConvert
 
     public static async Task<double?> Probe(string source,CancellationToken token){
         if(TestProbe!=null)return await TestProbe(source,token);
-        string executable;try{executable=ResolveExecutable();}catch(InvalidOperationException){return null;}
+        var executable=ResolveExecutable();
         await Gate.WaitAsync(token);
         Interlocked.Increment(ref Busy);
         try{
             var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
             foreach(var arg in new[]{"-nostdin","-hide_banner","-i",source,"-f","null","-"})start.ArgumentList.Add(arg);
-            var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
+            using var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
             child=process;
             using var registration=token.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}});
-            var log=await process.StandardError.ReadToEndAsync(token);
-            await process.WaitForExitAsync(token);
+            var log=await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
             if(token.IsCancellationRequested)throw new OperationCanceledException(token);
             if(process.ExitCode!=0)throw new InvalidOperationException("Файл повреждён или это не аудио.");
-            var match=System.Text.RegularExpressions.Regex.Match(log,@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
-            if(!match.Success)return 0;
-            return int.Parse(match.Groups[1].Value)*3600+int.Parse(match.Groups[2].Value)+double.Parse(match.Groups[3].Value,System.Globalization.CultureInfo.InvariantCulture);
+            return ParseDuration(log);
         }finally{child=null;Interlocked.Decrement(ref Busy);Gate.Release();}
+    }
+
+    internal static double ParseDuration(string log){
+            var match=System.Text.RegularExpressions.Regex.Match(log,@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
+            if(!match.Success)throw new InvalidOperationException("Не удалось определить длительность записи.");
+            return int.Parse(match.Groups[1].Value)*3600+int.Parse(match.Groups[2].Value)*60+double.Parse(match.Groups[3].Value,System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static bool NeedsConversion(Connection connection,string file)
@@ -47,21 +52,41 @@ public static class AudioConvert
 
     public static async Task<string> EnsureContainer(Connection connection,string source,CancellationToken token)
     {
-        if(!NeedsConversion(connection,source))return source;
+        var containerMismatch=NeedsConversion(connection,source);
+        if(!containerMismatch&&connection.provider is not ("yandex" or "salute"))return source;
         token.ThrowIfCancellationRequested();
-        if(TestConvert!=null)return await TestConvert(source,token);
+        if(TestConvert!=null&&containerMismatch)return await TestConvert(source,token);
         await Gate.WaitAsync(token);
         Interlocked.Increment(ref Busy);
         try
         {
-            var output=Path.Combine(Path.GetDirectoryName(source)??".",Path.GetFileNameWithoutExtension(source)+".prepared.wav");
+            if(!containerMismatch||connection.speakerLabeling){
+                var inspect=new ProcessStartInfo(ResolveExecutable()){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+                foreach(var arg in new[]{"-nostdin","-hide_banner","-i",source})inspect.ArgumentList.Add(arg);
+                using var probe=Process.Start(inspect)??throw new InvalidOperationException("Не удалось проверить кодек аудио.");child=probe;
+                using var cancel=token.Register(()=>{try{if(!probe.HasExited)probe.Kill(true);}catch(InvalidOperationException){}});
+                var metadata=await probe.StandardError.ReadToEndAsync();await probe.WaitForExitAsync();token.ThrowIfCancellationRequested();
+                var codec=System.Text.RegularExpressions.Regex.Match(metadata,@"Audio:\s*([^,\s]+)").Groups[1].Value;
+                if(connection.speakerLabeling&&!metadata.Contains("mono",StringComparison.Ordinal))throw new InvalidOperationException("Разделение голосов SpeechKit требует моно запись. Для раздельных каналов отключите этот переключатель; каналы не смешиваются автоматически.");
+                if(codec.Length==0)throw new InvalidOperationException("Не удалось определить аудиокодек.");
+                var extension=Path.GetExtension(source).ToLowerInvariant();
+                var accepted=extension==".wav"&&codec=="pcm_s16le"||extension==".ogg"&&codec=="opus"||extension==".mp3"&&codec.StartsWith("mp3",StringComparison.Ordinal);
+                if(connection.provider=="yandex"&&!connection.endpoint.TrimEnd('/').EndsWith("/stt/v3"))accepted=accepted&&metadata.Contains("mono",StringComparison.Ordinal);
+                if(accepted&&!containerMismatch)return source;
+            }
+            var opus=connection.provider=="yandex"&&!connection.endpoint.TrimEnd('/').EndsWith("/stt/v3");
+            var output=Path.Combine(Path.GetDirectoryName(source)??".",Path.GetFileNameWithoutExtension(source)+(opus?".prepared.ogg":".prepared.wav"));
             var executable=ResolveExecutable();
             var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
-            foreach(var arg in new[]{"-y","-i",source,"-acodec","pcm_s16le","-ar","16000","-ac","1",output})start.ArgumentList.Add(arg);
-            var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
+            foreach(var arg in new[]{"-nostdin","-hide_banner","-loglevel","error","-y","-i",source,"-vn","-acodec",opus?"libopus":"pcm_s16le","-ar","16000"})start.ArgumentList.Add(arg);
+            if(opus){start.ArgumentList.Add("-ac");start.ArgumentList.Add("1");}
+            start.ArgumentList.Add(output);
+            using var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
             child=process;
             using var registration=token.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}});
-            await process.WaitForExitAsync(token);
+            var drain=process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            await process.WaitForExitAsync();
+            await drain;
             if(token.IsCancellationRequested)throw new OperationCanceledException(token);
             if(process.ExitCode!=0||!File.Exists(output))throw new InvalidOperationException("FFmpeg не преобразовал запись. Исходный файл в Audio/ не изменён.");
             return output;
@@ -89,6 +114,6 @@ public static class AudioConvert
             var candidate=Path.Combine(directory,"ffmpeg.exe");
             if(File.Exists(candidate))return candidate;
         }
-        throw new InvalidOperationException("FFmpeg не найден рядом с программой или в PATH. В установщик бинарник не вложен: сначала нужна сборка, лицензию которой прочитали.");
+        throw new InvalidOperationException("FFmpeg не найден рядом с программой или в PATH. Установите комплектную поставку с FFmpeg для проверки и подготовки аудио.");
     }
 }

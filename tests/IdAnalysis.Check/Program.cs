@@ -1,0 +1,21 @@
+using System;
+using System.Linq;
+using System.Text.Json.Nodes;
+using SkyInsight;
+var transcript="[00:01] Оператор: Стандарт стоит 18000 рублей.\n[00:04] Клиент: Я подумаю.";
+var regulation="Тариф Стандарт стоит 17000 рублей.";
+JsonObject Fixture()=>new(){["schemaVersion"]=IdAnalysisContract.Version,["topic"]="Тест",["summary"]="Тестовый разговор",["reason"]="Решение не принято",["outcome"]="REVIEW_REQUIRED",["conflict"]=false,["outcomeEvidenceIds"]=new JsonArray(),["conflictEvidenceIds"]=new JsonArray(),["checks"]=new JsonArray(new JsonObject{["requirementId"]="source-1",["requirementType"]="MANDATORY",["status"]="POSSIBLE_MISMATCH",["explanation"]="Разные значения тарифа",["missingInformation"]="Нужно проверить тариф и запись",["evidenceIds"]=new JsonArray("line-1"),["expectedValue"]="17000",["observedValue"]="18000",["referenceId"]=""})};
+void Reject(Action<JsonObject> change){var f=Fixture();change(f);try{IdAnalysisContract.Validate(f.ToJsonString(),transcript,regulation);throw new Exception("Invalid fixture was accepted");}catch(InvalidOperationException){}}
+var valid=JsonNode.Parse(IdAnalysisContract.Validate(Fixture().ToJsonString(),transcript,regulation))!;
+var check=valid["checks"]![0]!;
+if(check["statusCode"]!.GetValue<string>()!="REVIEW_REQUIRED"||check["correctness"]!.GetValue<string>()=="обнаружено несоответствие")throw new Exception("Preliminary finding became confirmed violation");
+if(check["evidence"]![0]!["quote"]!.GetValue<string>()!=transcript.Split('\n')[0]||check["evidence"]![0]!["speaker"]!.GetValue<string>()!="оператор")throw new Exception("Evidence was rewritten or role lost");
+Reject(f=>f["extra"]=true);Reject(f=>f.Remove("summary"));Reject(f=>f["checks"]![0]!["status"]="достаточно данных");
+Reject(f=>f["checks"]![0]!["evidenceIds"]=null);Reject(f=>f["checks"]![0]!["evidenceIds"]=new JsonArray("line-999"));
+Reject(f=>f["checks"]![0]!["evidenceIds"]=new JsonArray("line-01"));Reject(f=>f["checks"]![0]!["requirementId"]="invented");
+Reject(f=>f["checks"]!.AsArray().Clear());Reject(f=>f["checks"]!.AsArray().Add(f["checks"]![0]!.DeepClone()));
+Reject(f=>f["checks"]![0]!["referenceId"]="missing");Reject(f=>f["checks"]![0]!["expectedValue"]="18000");
+var observed=Fixture();observed["checks"]![0]!["status"]="OBSERVED";
+var unknown=JsonNode.Parse(IdAnalysisContract.Validate(observed.ToJsonString(),transcript.Replace("Оператор:","Участник 1:"),regulation))!;
+if(unknown["checks"]![0]!["statusCode"]!.GetValue<string>()!="INSUFFICIENT_DATA")throw new Exception("Unknown role assessed");
+Console.WriteLine("ID analysis: enums, strict fields, immutable evidence, unknown roles, source coverage and preliminary findings OK");

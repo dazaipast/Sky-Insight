@@ -15,7 +15,7 @@
  ['assembly','AssemblyAI',['audio'],'https://api.assemblyai.com/v2','universal-2','API-ключ','Загрузка и ожидание результата до пяти минут.'],
  ['google','Google Cloud Speech',['audio'],'https://speech.googleapis.com/v1','default','API-ключ','Синхронно: до одной минуты и 10 МБ; WAV/FLAC с корректными заголовками.'],
  ['azure','Microsoft Azure Speech',['audio'],'https://YOUR-REGION.api.cognitive.microsoft.com','default','Ключ ресурса','Fast transcription API. Укажите адрес вашего ресурса Speech.'],
- ['local','Локальный сервер',['audio','dialog'],'http://127.0.0.1:8080/v1','whisper-large-v3','Ключ, если нужен','Whisper, Parakeet — через сервер audio/transcriptions; Qwen и другие LLM — chat/completions. Само приложение модели не устанавливает.'],
+ ['local','Локальный сервер',['audio','dialog'],'http://127.0.0.1:8080/v1','gigaam-v3-e2e-rnnt','Ключ, если нужен','Сервер распознавания: совместимый audio/transcriptions. Название модели и адрес задаются по настройкам сервера. Само приложение модели не запускает.'],
  ['compatible','Совместимый сервер',['audio','dialog'],'https://your-server.example/v1','model-id','API-ключ','Отдельно проверяются Chat Completions и multipart audio/transcriptions.']
  ];
  let pool=[],jobs=[],sequence=0,editing=null,detail=null,bucket='',filterBar=null,listPage=1,filteredIds=[],allJobIds=[];const durationPending=new Set();const selectedJobIds=new Set();const listPageSize=50;
@@ -38,7 +38,7 @@
  area.innerHTML='<div class="connection-intro"><h2>Подключения для обработки</h2><p class="note">Распознавание и анализ выбираются независимо. Для обработки доступны только проверенные и разрешённые подключения.</p></div><div class="active-connections"><label>Распознавание аудио<select id="active-audio"></select></label><label>Анализ диалога<select id="active-dialog"></select></label></div><div class="connection-toolbar"><h2>Мои подключения</h2><button type="button" class="solid" id="new-connection">Добавить подключение</button></div><div id="saved-connections"></div>';
  settings.append(area,notice);
  const dialog=document.createElement('dialog');dialog.id='connection-dialog';dialog.setAttribute('aria-labelledby','connection-title');
- dialog.innerHTML='<form id="connection-editor"><div class="connection-dialog-top"><h2 id="connection-title">Новое подключение</h2><button type="button" id="close-connection" aria-label="Закрыть">×</button></div><div class="connection-form-grid"><label>Провайдер<select name="provider"></select></label><label>Назначение<select name="kind"></select></label><label>Название<input name="name" required maxlength="120"></label><label>Модель<input name="model" list="model-suggestions" required placeholder="Точный идентификатор модели"></label><label class="wide">Адрес API<input name="endpoint" required type="url"></label><label><span id="folder-label">ID каталога / проекта</span><input name="folder" autocomplete="off"></label><label>Авторизация<select name="auth"><option value="bearer">API-ключ / access token</option><option value="oauth">Сбер Authorization key (OAuth)</option></select></label><label><span id="secret-label">Ключ</span><input name="secret" type="password" autocomplete="new-password" placeholder="Не изменять сохранённый ключ"></label><label>Тайм-аут, секунд<input name="timeout" type="number" min="15" max="600" value="120" required></label></div><p id="provider-help" class="note"></p><label class="connection-check"><input name="enabled" type="checkbox" checked>Подключение включено</label><label class="connection-check"><input name="approved" type="checkbox">Этот адрес и провайдер разрешены для выбранных данных</label><p class="note">Сохранение не отправляет записи. Проверка анализа использует синтетический диалог; проверка аудио отправляет выбранный учебный файл и может тарифицироваться.</p><p id="connection-error" role="alert"></p><div class="form-actions"><button type="button" id="cancel-connection">Отмена</button><button type="button" id="import-connection-key">Импорт ключа</button><button type="submit" class="solid">Сохранить</button></div></form>';
+ dialog.innerHTML='<form id="connection-editor"><div class="connection-dialog-top"><h2 id="connection-title">Новое подключение</h2><button type="button" id="close-connection" aria-label="Закрыть">×</button></div><div class="connection-form-grid"><label>Провайдер<select name="provider"></select></label><label>Назначение<select name="kind"></select></label><label>Название<input name="name" required maxlength="120"></label><label>Модель<input name="model" list="model-suggestions" required placeholder="Точный идентификатор модели"></label><label class="wide">Адрес API<input name="endpoint" required type="url"></label><label><span id="folder-label">ID каталога / проекта</span><input name="folder" autocomplete="off"></label><label>Авторизация<select name="auth"><option value="bearer">API-ключ / access token</option><option value="oauth">Сбер Authorization key (OAuth)</option></select></label><label><span id="secret-label">Ключ</span><input name="secret" type="password" autocomplete="new-password" placeholder="Не изменять сохранённый ключ"></label><label>Тайм-аут, секунд<input name="timeout" type="number" min="15" max="600" value="120" required></label></div><p id="provider-help" class="note"></p><label class="connection-check"><input name="speakerLabeling" type="checkbox">SpeechKit v3: разделение двух голосов в смешанной моно записи (не определяет роли)</label><label class="connection-check"><input name="idAnalysis" type="checkbox">Строгий анализ по ID реплик (сервер с поддержкой JSON Schema)</label><label class="connection-check"><input name="textRoles" type="checkbox">Сначала предложить роли по тексту (два запроса API, роли предварительные)</label><label class="connection-check"><input name="enabled" type="checkbox" checked>Подключение включено</label><label class="connection-check"><input name="approved" type="checkbox">Этот адрес и провайдер разрешены для выбранных данных</label><p class="note">Сохранение не отправляет записи. Проверка анализа использует синтетический диалог; проверка аудио отправляет выбранный учебный файл и может тарифицироваться.</p><p id="connection-error" role="alert"></p><div class="form-actions"><button type="button" id="cancel-connection">Отмена</button><button type="button" id="import-connection-key">Импорт ключа</button><button type="submit" class="solid">Сохранить</button></div></form>';
  document.body.append(dialog);
  const suggestions=document.createElement('datalist');suggestions.id='model-suggestions';dialog.append(suggestions);
  const modelSuggestions={yandex:['general','deferred-general','yandexgpt-5.1','aliceai-llm','aliceai-llm-flash','deepseek-v4.1-flash','qwen3.6-35b-a3b'],openai:['gpt-4o-mini-transcribe','gpt-4o-transcribe','gpt-4o-transcribe-diarize','whisper-1','gpt-6.2-sol'],anthropic:['claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5-5'],gemini:['gemini-4-neon','gemini-4-carbon'],gigachat:['GigaChat','GigaChat-Pro','GigaChat-Max'],mistral:['voxtral-mini-latest','mistral-small-latest','mistral-large-latest'],deepseek:['deepseek-chat','deepseek-reasoner'],qwen:['qwen-plus','qwen-max','qwen-turbo'],deepgram:['nova-3'],assembly:['universal-2','assemblyai-stt-3-7'],local:['whisper-large-v3','parakeet-tdt-0.6b-v3','Qwen3-8B']};
@@ -49,18 +49,20 @@
   const previous=fields.kind.value;fields.kind.replaceChildren(...p[2].map(kind=>new Option(kind==='audio'?'Распознавание аудио':'Анализ диалога',kind)));if(p[2].includes(previous))fields.kind.value=previous;
   if(reset){fields.name.value=p[1];fields.model.value=p[4];fields.endpoint.value=p[3];}
   if(fields.provider.value==='yandex'&&fields.kind.value==='audio'){if(reset)fields.endpoint.value='https://stt.api.cloud.yandex.net/stt/v3';if(reset)fields.model.value='general';}
-  document.getElementById('secret-label').textContent=p[5];const sber=['gigachat','salute'].includes(fields.provider.value);fields.auth.options[1].disabled=!sber;if(reset)fields.auth.value=sber?'oauth':'bearer';document.getElementById('folder-label').textContent=sber?'Область доступа (scope)':'ID каталога / проекта';if(reset)fields.folder.value=sber?(fields.provider.value==='gigachat'?'GIGACHAT_API_PERS':'SALUTE_SPEECH_PERS'):'';document.getElementById('provider-help').textContent=p[6];
+  document.getElementById('secret-label').textContent=p[5];const sber=['gigachat','salute'].includes(fields.provider.value);fields.auth.options[1].disabled=!sber;if(reset)fields.auth.value=sber?'oauth':'bearer';document.getElementById('folder-label').textContent=sber?'Область доступа (scope)':'ID каталога / проекта';if(reset)fields.folder.value=sber?(fields.provider.value==='gigachat'?'GIGACHAT_API_PERS':'SALUTE_SPEECH_PERS'):'';document.getElementById('provider-help').textContent=p[6];fields.speakerLabeling.closest('label').hidden=fields.provider.value!=='yandex'||fields.kind.value!=='audio';if(reset)fields.speakerLabeling.checked=false;
  }
  function openEditor(connection){
   editing=connection;form.reset();fields.provider.value=connection?.provider||'yandex';presets(true);
-  if(connection){for(const key of ['name','kind','model','endpoint','folder','timeout','auth'])fields[key].value=connection[key];fields.enabled.checked=connection.enabled;fields.approved.checked=connection.approved;}
+  if(connection){for(const key of ['name','kind','model','endpoint','folder','timeout','auth'])fields[key].value=connection[key];fields.speakerLabeling.checked=!!connection.speakerLabeling;fields.idAnalysis.checked=!!connection.idAnalysis;fields.textRoles.checked=!!connection.textRoles;fields.enabled.checked=connection.enabled;fields.approved.checked=connection.approved;}
+  fields.speakerLabeling.closest('label').hidden=fields.provider.value!=='yandex'||fields.kind.value!=='audio';
   fields.secret.value='';document.getElementById('connection-title').textContent=connection?'Изменить подключение':'Новое подключение';document.getElementById('connection-error').textContent='';dialog.showModal();
  }
  fields.provider.onchange=()=>{fields.secret.value="";presets(true);};
  fields.kind.onchange=()=>{const kind=fields.kind.value;presets(true);fields.kind.value=kind;if(fields.provider.value==='openai'&&kind==='dialog')fields.model.value='gpt-6.2-sol';if(fields.provider.value==='yandex'&&kind==='dialog'){fields.model.value='yandexgpt-5.1';fields.endpoint.value='https://ai.api.cloud.yandex.net/v1';}if(fields.provider.value==='mistral'&&kind==='dialog')fields.model.value='mistral-large-latest';};
+ fields.textRoles.onchange=()=>{if(fields.textRoles.checked)fields.idAnalysis.checked=true;};
  document.getElementById('new-connection').onclick=()=>openEditor(null);
  document.getElementById('close-connection').onclick=()=>dialog.close();document.getElementById('cancel-connection').onclick=()=>dialog.close();
- async function saveConnection(importKey=false){const submit=form.querySelector('[type=submit]');submit.disabled=true;const connection={id:editing?.id||'',name:fields.name.value.trim(),provider:fields.provider.value,kind:fields.kind.value,endpoint:fields.endpoint.value.trim(),model:fields.model.value.trim(),folder:fields.folder.value.trim(),secret:fields.secret.value,approved:fields.approved.checked,enabled:fields.enabled.checked,verified:false,timeout:Number(fields.timeout.value),auth:fields.auth.value};fields.secret.value='';try{const result=await work(importKey?'connections.import':'connections.save',{connection});if(!result.cancelled){dialog.close();await refresh();}}catch(e){document.getElementById('connection-error').textContent=e.message;}finally{submit.disabled=false;}}
+ async function saveConnection(importKey=false){const submit=form.querySelector('[type=submit]');submit.disabled=true;const connection={id:editing?.id||'',name:fields.name.value.trim(),provider:fields.provider.value,kind:fields.kind.value,endpoint:fields.endpoint.value.trim(),model:fields.model.value.trim(),folder:fields.folder.value.trim(),secret:fields.secret.value,approved:fields.approved.checked,enabled:fields.enabled.checked,verified:false,timeout:Number(fields.timeout.value),auth:fields.auth.value,speakerLabeling:fields.speakerLabeling.checked,idAnalysis:fields.idAnalysis.checked,textRoles:fields.textRoles.checked};fields.secret.value='';try{const result=await work(importKey?'connections.import':'connections.save',{connection});if(!result.cancelled){dialog.close();await refresh();}}catch(e){document.getElementById('connection-error').textContent=e.message;}finally{submit.disabled=false;}}
  form.onsubmit=e=>{e.preventDefault();saveConnection(false);};
  document.getElementById('import-connection-key').onclick=()=>{if(form.reportValidity())saveConnection(true);};
  function selects(){
@@ -146,6 +148,7 @@
   if(!regulationPool.length)list.append(node('p','Импортируйте первый регламент. После извлечения текста он сразу появится в выборе для обработки.','empty-description'));
   regulationPool.forEach(r=>{
     const row=node('article',undefined,'saved-connection'),info=node('div');info.append(node('h3',r.name+' · версия '+r.version),node('p',new Date(r.created).toLocaleString('ru-RU')+(r.archived?' · В архиве':''),'note'));
+    info.append(node('p','Период: '+(r.effectiveFrom||'не задан')+' — '+(r.effectiveUntil||'не задан'),'note'));
     const actions=node('div',undefined,'connection-row-actions');
     actions.append(button('Посмотреть текст',()=>{
      const preview=document.createElement('dialog');preview.className='regulation-text-preview';
@@ -163,19 +166,28 @@
   const library=document.querySelector('.regulation-library');
   const heading=library.querySelector('.illustrated-heading');
   library.replaceChildren(heading,node('p','Локальный импорт TXT, DOCX и PDF с текстовым слоем. До 10 МБ, 200 страниц PDF и 200 000 символов. OCR не выполняется.','note'));
-  const form=node('form',undefined,'native-regulation-form');form.innerHTML='<label>Название регламента<input name="title" placeholder="По умолчанию — имя файла"></label><label>Кодировка TXT<select name="encoding"><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option></select></label><button type="submit" class="page-action">Импортировать документ</button>';
+  const form=node('form',undefined,'native-regulation-form');form.innerHTML='<label>Название регламента<input name="title" placeholder="По умолчанию — имя файла"></label><label>Действует с<input name="effectiveFrom" type="date"></label><label>Действует по<input name="effectiveUntil" type="date"></label><label>Кодировка TXT<select name="encoding"><option value="utf-8">UTF-8</option><option value="windows-1251">Windows-1251</option></select></label><button type="submit" class="page-action">Импортировать документ</button>';
   const list=node('div');list.id='native-regulations';library.append(form,list);
-  form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');try{await work('regulations.import',{name:form.elements.title.value,encoding:form.elements.encoding.value},b);await loadRegulations();}catch{}};
+  form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');try{await work('regulations.import',{name:form.elements.title.value,encoding:form.elements.encoding.value,effectiveFrom:form.elements.effectiveFrom.value,effectiveUntil:form.elements.effectiveUntil.value},b);await loadRegulations();}catch{}};
   loadRegulations().catch(e=>notify(e.message,true));
+  const references=node('section',undefined,'reference-library');references.append(node('h2','Справочные значения'),node('p','Отдельные условия, цены и источники с датами действия. Новая запись создаёт неизменяемую версию. Пересекающиеся активные версии требуют уточнения перед анализом.','note'));
+  const factForm=node('form',undefined,'reference-form');factForm.innerHTML='<label>Условие / ключ<input name="key" required maxlength="240" placeholder="Тариф X / абонентская плата"></label><label>Правильное значение<input name="value" required maxlength="2000"></label><label>Единица измерения<input name="unit" maxlength="120"></label><label>Источник значения<textarea name="source" required maxlength="10000"></textarea></label><label>Действует с<input name="effectiveFrom" type="date" required></label><label>Действует по<input name="effectiveUntil" type="date"></label><button type="submit" class="solid">Добавить версию значения</button>';
+  const factsList=node('div');references.append(factForm,factsList);document.querySelector('[data-screen=storage]').append(references);
+  async function loadReferences(){const facts=await request('references.list');factsList.replaceChildren();let page=0;function render(){factsList.replaceChildren();for(const fact of facts.slice(page*50,page*50+50)){const row=node('article',undefined,'saved-connection');row.append(node('h3',fact.key+' · версия '+fact.version),node('p',fact.value+' '+fact.unit),node('p',fact.source,'note'),node('p',fact.effectiveFrom+' — '+(fact.effectiveUntil||'без окончания')+(fact.archived?' · В архиве':''),'note'));if(!fact.archived)row.append(button('Архивировать версию',async()=>{try{await work('references.archive',{factId:fact.id});await loadReferences();}catch{}}));factsList.append(row);}if(facts.length>50){const back=button('Назад',()=>{page--;render();}),next=button('Далее',()=>{page++;render();});back.disabled=page===0;next.disabled=(page+1)*50>=facts.length;factsList.append(back,node('span',(page+1)+' / '+Math.ceil(facts.length/50)),next);}}render();}
+  factForm.onsubmit=async e=>{e.preventDefault();const payload={};for(const name of ['key','value','unit','source','effectiveFrom','effectiveUntil'])payload[name]=factForm.elements[name].value;try{await work('references.add',payload,factForm.querySelector('button'));factForm.reset();await loadReferences();}catch{}};
+  loadReferences().catch(e=>notify(e.message,true));
+
   const activity=node('section',undefined,'activity-journal');
-  activity.append(node('h2','Журнал просмотра и выгрузки'),node('p','Открытие карточки, PDF, Excel, резервная копия и восстановление. Строки нельзя изменить или удалить.','note'));
+  activity.append(node('h2','Журнал действий'),node('p','Просмотр, выгрузки, изменения справочников и подключений. События подключений хранятся с настройками. Журнал доступен только для чтения в интерфейсе; его защита зависит от прав Windows.','note'));
   const activityList=node('div');activityList.id='activity-log';activity.append(activityList);
   document.querySelector('[data-screen=storage]').append(activity);
   loadActivity().catch(e=>notify(e.message,true));
  }
  async function loadActivity(){
   const host=document.getElementById('activity-log');if(!host)return;
-  const rows=await request('jobs.activity');host.replaceChildren();
+  const [actions,connections]=await Promise.all([request('jobs.activity'),request('connections.audit')]);
+  const labels={'connections.save':'Сохранение подключения','connections.import':'Импорт ключа подключения','connections.delete':'Удаление подключения','connections.check':'Проверка подключения анализа','connections.testAudio':'Проверка подключения распознавания'};
+  const rows=[...(Array.isArray(actions)?actions:[]),...(Array.isArray(connections)?connections:[]).map(item=>({...item,action:labels[item.action]||item.action,jobId:item.connectionId}))].sort((a,b)=>String(b.created).localeCompare(String(a.created)));host.replaceChildren();
   if(!rows.length){host.append(node('p','Записей журнала пока нет.','empty-description'));return;}
   rows.forEach(item=>{const row=node('article',undefined,'structured-row');const parts=[new Date(item.created).toLocaleString('ru-RU'),item.actor,item.action];if(item.jobId)parts.push(item.jobId);row.append(node('p',parts.join(' · ')));host.append(row);});
  }
@@ -225,8 +237,8 @@
   return {assessed:checks.filter(check=>status(check)&&!['недостаточно данных','не применимо','требует проверки'].includes(status(check))).length,unverifiable:checks.filter(check=>status(check)==='недостаточно данных').length,notApplicable:checks.filter(check=>status(check)==='не применимо').length,requiresReview:checks.filter(check=>status(check)==='требует проверки').length};
  }
  function hasViolation(job){const checks=readJson(job.analysis).checks;const manual=readJson(job.review).checks||{};return Array.isArray(checks)&&checks.some(check=>{if(!check||check.requirementType!=='обязательное')return false;const corrected=manual[check.id]&&manual[check.id].correctness;return (typeof corrected==='string'?corrected:check.correctness)==='обнаружено несоответствие';});}
- function cardStamp(job){return [job.state,job.transcript,job.analysis,job.review,job.error,job.title,job.person,job.callDate,job.externalId].join('\u0001');}
- function reviewDraft(){const form=detailPanel.querySelector('form.call-review');if(!form||!detail)return null;return {id:detail.id,outcome:form.elements.outcome.value,reason:form.elements.reason.value,wanted:form.dataset.conflictWanted==='1'};}
+ function cardStamp(job){return [job.state,job.transcript,job.analysis,job.review,job.error,job.title,job.person,job.callDate,job.externalId,JSON.stringify(job.recordingCoverage)].join('\u0001');}
+ function reviewDraft(){const form=detailPanel.querySelector('form.call-review:not(.recording-coverage)');if(!form||!detail)return null;return {id:detail.id,outcome:form.elements.outcome.value,reason:form.elements.reason.value,wanted:form.dataset.conflictWanted==='1'};}
  async function openJob(job,options={}){
   if(!options.loaded){try{job=await request('jobs.get',{jobId:job.id});}catch(e){notify(e.message,true);return;}}
   detail=job;callDetail=true;document.querySelector('.call-journal').hidden=true;document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);document.querySelector('.call-back').hidden=true;detailPanel.replaceChildren();detailPanel.hidden=false;
@@ -240,11 +252,12 @@
   right.append(node('h2','Анализ ИИ'));
 
   if(job.analysis){try{
-   const result=JSON.parse(job.analysis);
+   const result=JSON.parse(job.analysis);if(result.textRoleMarkup?.parts){const roles=node('details',undefined,'text-role-proposals');roles.append(node('summary','Предварительные роли по тексту'),node('p','Это смысловая разметка нейросетью, а не подтверждённые голоса. Исходная расшифровка сохранена.','analysis-warning'));for(const part of result.textRoleMarkup.parts){const labels={operator:'Предположительно оператор',customer:'Предположительно клиент',unknown:'Роль не определена'};const row=node('div',undefined,'text-role-part');row.append(node('strong',(labels[part.roleSuggestion]||labels.unknown)+' · '+part.id),node('p',part.text),node('small',part.reason||''));roles.append(row);}left.append(roles);}if(result.wireVersion)right.append(node('p','Анализ по ID реплик. Неопределённое авторство и неподтверждённая полнота не считаются нарушениями.','analysis-warning'));
    const addEvidence=(host,items)=>{for(const item of Array.isArray(items)?items:typeof items==='string'?[{quote:items}]:[]){
     const quote=typeof item==='string'?item:item.quote;if(!quote)continue;
-    if(Number.isFinite(item.startSeconds)&&audio){const at=item.startSeconds;const b=button(Math.floor(at/60)+':'+String(Math.floor(at%60)).padStart(2,'0')+' · '+quote,()=>{audio.currentTime=at;audio.focus();},'evidence-link');host.append(b);}
-    else host.append(node('p',quote,'note'));
+    const label=(item.utteranceId?item.utteranceId+' · ':'')+quote;
+    if(Number.isFinite(item.startSeconds)&&audio){const at=item.startSeconds;const b=button(Math.floor(at/60)+':'+String(Math.floor(at%60)).padStart(2,'0')+' · '+label,()=>{audio.currentTime=at;audio.focus();},'evidence-link');host.append(b);}
+    else host.append(node('p',label,'note'));
    }};
    right.append(node('h3',result.outcome),node('p',modelAssessment(result),'model-assessment'),node('p',result.summary||result.reason||''));
    addEvidence(right,result.outcomeEvidence);
@@ -257,11 +270,15 @@
    for(const warning of result.warnings||[])right.append(node('p',warning,'analysis-warning'));
    for(const check of result.checks||[]){
     const row=node('div',undefined,'line');row.append(node('strong',String(check.requirement||'')),node('p',(check.requirementType||'Требование')+' · Полнота: '+(check.completeness||check.status||'не проверено')),node('p','Корректность: '+(check.correctness||'не проверено'),'note'));
+    if(check.statusCode){const labels={OBSERVED:'Действие найдено',POSSIBLE_MISMATCH:'Возможное несоответствие',NOT_APPLICABLE:'Не применимо',INSUFFICIENT_DATA:'Недостаточно данных',REVIEW_REQUIRED:'Требует проверки'};const badge=node('p',labels[check.statusCode]||'Требует проверки','id-analysis-status');badge.dataset.status=check.statusCode;row.append(badge);if(check.modelStatus==='POSSIBLE_MISMATCH')row.append(node('p','Модель предложила несоответствие. Это предварительный вывод, требующий проверки источника и авторства.','analysis-warning'));if(check.proposedExpectedValue)row.append(node('p','Эталон, предложенный моделью (проверьте источник): '+check.proposedExpectedValue,'note'));if(check.observedValue)row.append(node('p','В разговоре: '+check.observedValue,'note'));}
+    if(check.sourceRanges?.length){const refs=node('details');refs.append(node('summary','Исходные фрагменты и роли'));for(const part of check.sourceRanges)refs.append(node('p',part.id+' · '+part.roleSuggestion+' (автоматически) · '+part.text,'note'));row.append(refs);}
     if(check.regulationQuote){const source=node('details');source.append(node('summary','Фрагмент регламента'),node('p',check.regulationQuote,'regulation-quote'));row.append(source);}
     if(check.explanation)row.append(node('p',check.explanation));
     if(check.correctValue)row.append(node('p','Правильное значение: '+check.correctValue,'note'));
+    for(const source of check.regulationSources||[])row.append(node('p',(source.kind==='page'?'Страница ':source.kind==='paragraph'?'Абзац ':'Фрагмент ')+(source.number??source.offset)+' · '+source.id,'note'));
     if(check.referenceQuote)row.append(node('p','Источник: '+check.referenceQuote,'regulation-quote'));
     if(check.missingInformation)row.append(node('p','Недостающие сведения: '+check.missingInformation,'note'));
+    if(check.checkedInterval)row.append(node('p','Проверенный интервал: '+check.checkedInterval.startSeconds+'–'+check.checkedInterval.endSeconds+' с','note'));
     addEvidence(row,check.evidence);
     let manual;try{manual=JSON.parse(job.review||'{}').checks?.[check.id];}catch{}
     if(manual)row.append(node('p','Решение руководителя: '+manual.completeness+' · '+manual.correctness,'manual-check-result'),node('p',manual.reason+' · '+manual.reviewer+' · '+new Date(manual.created).toLocaleString('ru-RU'),'note'));
@@ -285,6 +302,18 @@
 
   else right.append(node('p','Результат появится после анализа.','note'));
   cols.append(left,right);detailPanel.append(cols);
+  if(job.transcript&&!['queued','transcribing','analyzing'].includes(job.state)){
+   const coverage=node('form',undefined,'call-review recording-coverage');
+   coverage.append(node('h2','Полнота записи и расшифровки'),node('p','После прослушивания всей записи подтвердите её границы и сверку расшифровки. Изменение проверки требует повторного анализа.','note'));
+   const complete=document.createElement('input');complete.type='checkbox';complete.checked=job.recordingCoverage?.recordingComplete===true;
+   const fullText=document.createElement('input');fullText.type='checkbox';fullText.checked=job.recordingCoverage?.transcriptComplete===true;
+   for(const [input,title] of [[complete,'Запись содержит весь разговор от начала до конца'],[fullText,'Расшифровка сверена с записью, пропусков и неразборчивых фрагментов нет']]){const label=node('label',title);label.append(input);coverage.append(label);}
+   const reason=document.createElement('textarea');reason.required=true;reason.maxLength=10000;reason.value=job.recordingCoverage?.reason||'';
+   const label=node('label','Основание проверки');label.append(reason);coverage.append(label);
+   const save=button('Сохранить проверку полноты',()=>{},'solid');save.type='submit';coverage.append(save);
+   coverage.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{await work('jobs.coverage',{jobId:job.id,complete:complete.checked,transcriptComplete:fullText.checked,reason:reason.value});await loadJobs();}catch{}finally{save.disabled=false;}};
+   detailPanel.append(coverage);
+  }
   const evidence=node('details');evidence.append(node('summary','Параметры и основание обработки'),node('p',job.basis),node('p','Регламент: '+(job.regulationName||'')+' · версия '+(job.regulationVersion||'—')),node('p',job.regulation),node('p','Версия расшифровки: '+(job.transcriptVersion||1)),node('p','Модели: '+job.audio.model+' / '+job.dialog.model));detailPanel.append(evidence);
   
  if(job.state==='ready'){
@@ -302,7 +331,8 @@
  if(job.transcript&&job.state!=='queued'&&job.state!=='transcribing'&&job.state!=='analyzing'){
   const action=node('div',undefined,'reanalysis-actions'),select=document.createElement('select');select.setAttribute('aria-label','Модель повторного анализа');
   pool.filter(c=>c.kind==='dialog'&&c.enabled&&c.approved&&c.verified).forEach(c=>select.add(new Option(c.name+' · '+c.model,c.id)));
-  action.append(select,button('Повторный анализ',async()=>{try{await work('jobs.reanalyze',{jobId:job.id,dialogId:select.value});await loadJobs();}catch{}}));
+  const regulationSelect=document.createElement('select');regulationSelect.setAttribute('aria-label','Регламент повторного анализа');regulationSelect.add(new Option('Исходная версия регламента',''));regulationPool.filter(r=>!r.archived).forEach(r=>regulationSelect.add(new Option(r.name+' · версия '+r.version,r.id)));
+  action.append(select,regulationSelect,button('Повторный анализ',async()=>{try{await work('jobs.reanalyze',{jobId:job.id,dialogId:select.value,regulationId:regulationSelect.value});await loadJobs();}catch{}}));
   detailPanel.append(node('h2','Другой анализ без повторного распознавания'),action);
  }
  const versions=node('details');versions.append(node('summary','История версий'));versions.ontoggle=async()=>{if(!versions.open||versions.dataset.loaded)return;try{const items=await request('jobs.versions',{jobId:job.id});items.forEach(item=>{const row=node('div',undefined,'version-export-row');row.append(node('p',new Date(item.created).toLocaleString('ru-RU')+' · '+item.job.dialog.name+' · '+item.job.dialog.model+(item.job.review?' · с ручной правкой':''),'note'),button('Экспорт этой версии',()=>exportReport([job.id],{[job.id]:item.versionId})));versions.append(row);});versions.dataset.loaded='true';}catch(e){notify(e.message,true);}};detailPanel.append(versions);
@@ -399,5 +429,19 @@
   const reports=document.querySelector('[data-screen=reports]');reports.querySelector('.hint').textContent='XLSX содержит текущие результаты и параметры; JSON сохраняет полный текст. PDF доступен в карточке звонка.';reports.append(button('Экспорт в Excel',()=>exportReport()));reports.append(button('Экспортировать результаты JSON',async()=>{try{await work('jobs.export');}catch{}}));
   const history=document.querySelector('[data-screen=history]');history.querySelector('.hint').textContent='Архив содержит согласованный снимок SQLite и оригиналы аудио. Ключи не включаются.';history.append(button('Восстановить из архива',async()=>{try{await work('jobs.restore');await loadJobs();await loadBackups();await loadActivity();}catch{}}));history.append(button('Создать резервную копию',async()=>{try{const r=await work('jobs.backup');const p=node('p',r.name+' · '+r.message,'note');history.append(p);loadBackups().catch(()=>{});await loadActivity();}catch{}}));
  }
+ if(native){
+  const retention=node('section',undefined,'connection-manager');retention.innerHTML='<h2>Срок хранения звонков</h2><p class="note">Срок считается от добавления записи. Пустое значение отключает политику. Очистка требует отдельного просмотра и подтверждения. Копии и журналы имеют отдельные сроки. Выгрузки вне папки приложения этим действием не очищаются.</p><form><label>Дней хранения<input name="days" type="number" min="1" max="36500"></label><label>Дней хранения резервных копий<input name="backupDays" type="number" min="1" max="36500"></label><label>Дней хранения журналов<input name="auditDays" type="number" min="1" max="36500"></label><label>Основание политики<textarea name="reason" required maxlength="10000"></textarea></label><button class="solid" type="submit">Сохранить срок хранения</button></form><div class="retention-preview" role="status"></div>';
+  settings.append(retention);const form=retention.querySelector('form'),preview=retention.querySelector('.retention-preview');
+  request('retention.read').then(policy=>{form.elements.days.value=policy.callDays??'';form.elements.backupDays.value=policy.backupDays??'';form.elements.auditDays.value=policy.auditDays??'';form.elements.reason.value=policy.reason||'';}).catch(e=>notify(e.message,true));
+  form.onsubmit=async e=>{e.preventDefault();try{await work('retention.save',{days:form.elements.days.value?Number(form.elements.days.value):null,backupDays:form.elements.backupDays.value?Number(form.elements.backupDays.value):null,auditDays:form.elements.auditDays.value?Number(form.elements.auditDays.value):null,reason:form.elements.reason.value});preview.replaceChildren();}catch{}};
+  retention.append(button('Посмотреть записи для очистки',async()=>{try{
+   const result=await request('retention.preview');preview.replaceChildren(node('p','К удалению: звонков '+result.preview.calls.length+' · копий '+(result.preview.storage?.backups.length||0)+' · строк журналов '+(result.preview.storage?.audit.length||0)));
+   const list=node('ul');for(const call of result.preview.calls.slice(0,50))list.append(node('li',call.title+' · '+call.created));preview.append(list);
+   if(result.preview.calls.length>50)preview.append(node('p','Показаны первые 50 записей. Всего: '+result.preview.calls.length,'note'));
+   for(const backup of result.preview.storage?.backups||[])preview.append(node('p','Копия: '+backup.file+' · '+backup.modified,'note'));
+   if(result.preview.calls.length||(result.preview.storage?.backups.length||0)||(result.preview.storage?.audit.length||0))preview.append(button('Подтвердить очистку',async()=>{try{const r=await work('retention.delete',{token:result.token});if(!r.cancelled){preview.replaceChildren(node('p',r.message));await loadJobs();}}catch{}}));
+  }catch(e){notify(e.message,true);}}));
+ }
+
  refresh().catch(e=>notify(e.message,true));loadJobs().catch(e=>notify(e.message,true));
 })();

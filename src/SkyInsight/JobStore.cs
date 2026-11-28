@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="");
 public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
@@ -30,7 +30,7 @@ public sealed class JobStore
     public bool IsBusy=>worker.CurrentCount==0;
     public void Cancel(string id){
         lock(cancellationGate){
-            var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Задача не найдена.");
+            var job=Get(id);
             if(job.state!="queued"&&job.state!="transcribing"&&job.state!="analyzing")throw new InvalidOperationException("Задача уже завершена.");
             if(activeJobId==id)activeCancellation?.Cancel();
             else Save(job with{state="cancelled",error="Отменено пользователем до отправки."});
@@ -57,13 +57,55 @@ public sealed class JobStore
         var payload=cmd.ExecuteScalar() as string;if(string.IsNullOrEmpty(payload))throw new InvalidOperationException("Запись не найдена.");
         return WithoutSecrets(JsonSerializer.Deserialize<Job>(payload)!);
     }
-    private sealed record JobSlice(string id,string person,string title,double duration,string callDate,string created,string state,string file,string analysis,string review,string operatorId,string error);
-    List<JobSlice> Slices(){
+    private Job? NextQueued(){
         using var db=Open();using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT json_extract(payload,'$.id'),json_extract(payload,'$.person'),json_extract(payload,'$.title'),json_extract(payload,'$.duration'),json_extract(payload,'$.callDate'),json_extract(payload,'$.created'),json_extract(payload,'$.state'),json_extract(payload,'$.file'),json_extract(payload,'$.analysis'),json_extract(payload,'$.review'),json_extract(payload,'$.operatorId'),json_extract(payload,'$.error') FROM jobs ORDER BY rowid DESC";
-        using var reader=cmd.ExecuteReader();var result=new List<JobSlice>();
-        while(reader.Read())result.Add(new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11)));
-        return result;
+        cmd.CommandText="SELECT payload FROM jobs WHERE json_extract(payload,'$.state')='queued' ORDER BY rowid LIMIT 1";
+        var payload=cmd.ExecuteScalar() as string;return payload==null?null:WithoutSecrets(JsonSerializer.Deserialize<Job>(payload)!);
+    }
+    private static void RefreshListProjection(SqliteConnection db,SqliteTransaction transaction){
+        using var cmd=db.CreateCommand();cmd.Transaction=transaction;
+        cmd.CommandText="""
+CREATE TABLE IF NOT EXISTS job_list(id TEXT PRIMARY KEY,position INTEGER NOT NULL,payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS job_list_dirty(id TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS job_list_insert AFTER INSERT ON jobs BEGIN INSERT INTO job_list_dirty VALUES(new.id) ON CONFLICT(id) DO NOTHING; END;
+CREATE TRIGGER IF NOT EXISTS job_list_update AFTER UPDATE ON jobs BEGIN INSERT INTO job_list_dirty VALUES(new.id) ON CONFLICT(id) DO NOTHING; END;
+CREATE TRIGGER IF NOT EXISTS job_list_delete AFTER DELETE ON jobs BEGIN DELETE FROM job_list WHERE id=old.id; DELETE FROM job_list_dirty WHERE id=old.id; END;
+INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT 1 FROM job_list WHERE job_list.id=jobs.id);
+""";cmd.ExecuteNonQuery();
+        while(true){
+            cmd.CommandText="SELECT jobs.id,jobs.rowid,json_remove(jobs.payload,'$.transcript','$.originalTranscript','$.segments','$.regulation','$.audio','$.dialog','$.transcriptReview','$.recordingCoverage','$.textRoleMarkup') FROM jobs JOIN job_list_dirty ON jobs.id=job_list_dirty.id LIMIT 1";
+            string id,payload;long position;
+            using(var reader=cmd.ExecuteReader()){if(!reader.Read())break;id=reader.GetString(0);position=reader.GetInt64(1);payload=reader.GetString(2);}
+            var root=System.Text.Json.Nodes.JsonNode.Parse(payload)!.AsObject();
+            var kept=new[]{"id","person","title","duration","callDate","created","state","file","analysis","review","operatorId","error"};
+            foreach(var key in root.Select(pair=>pair.Key).ToArray())if(!kept.Contains(key))root.Remove(key);
+            foreach(var key in new[]{"analysis","review"}){
+                using var original=ParseJson(root[key]?.GetValue<string>()??"");var source=original.RootElement;
+                var compact=new System.Text.Json.Nodes.JsonObject();
+                foreach(var name in new[]{"topic","outcome","reason","summary","conflict","checks"}){
+                    if(!source.TryGetProperty(name,out var value))continue;
+                    if(name=="reason"||name=="summary")compact[name]=Brief(value.ValueKind==JsonValueKind.String?value.GetString():"");
+                    else compact[name]=System.Text.Json.Nodes.JsonNode.Parse(value.GetRawText());
+                }
+                if(compact["checks"] is System.Text.Json.Nodes.JsonArray checks)foreach(var check in checks.OfType<System.Text.Json.Nodes.JsonObject>())foreach(var field in check.Select(p=>p.Key).ToArray())if(!new[]{"id","requirementType","completeness","correctness","status"}.Contains(field))check.Remove(field);
+                if(compact["checks"] is System.Text.Json.Nodes.JsonObject manualChecks)foreach(var check in manualChecks.Select(p=>p.Value).OfType<System.Text.Json.Nodes.JsonObject>())foreach(var field in check.Select(p=>p.Key).ToArray())if(field!="completeness"&&field!="correctness")check.Remove(field);
+                root[key]=compact.ToJsonString();
+            }
+            cmd.CommandText="INSERT INTO job_list(id,position,payload) VALUES($id,$position,$payload) ON CONFLICT(id) DO UPDATE SET position=$position,payload=$payload; DELETE FROM job_list_dirty WHERE id=$id";
+            cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$position",position);cmd.Parameters.AddWithValue("$payload",root.ToJsonString());cmd.ExecuteNonQuery();cmd.Parameters.Clear();
+        }
+    }
+
+    private sealed record JobSlice(string id,string person,string title,double duration,string callDate,string created,string state,string file,string analysis,string review,string operatorId,string error);
+    IEnumerable<JobSlice> Slices(SqliteConnection db,SqliteTransaction transaction,string[]? ids=null,int limit=50,int offset=0){
+        using var cmd=db.CreateCommand();cmd.Transaction=transaction;
+        cmd.CommandText="SELECT json_extract(payload,'$.id'),json_extract(payload,'$.person'),json_extract(payload,'$.title'),json_extract(payload,'$.duration'),json_extract(payload,'$.callDate'),json_extract(payload,'$.created'),json_extract(payload,'$.state'),json_extract(payload,'$.file'),json_extract(payload,'$.analysis'),json_extract(payload,'$.review'),json_extract(payload,'$.operatorId'),json_extract(payload,'$.error') FROM job_list ORDER BY position DESC";
+        if(ids!=null){
+            cmd.CommandText=cmd.CommandText.Replace("FROM job_list ORDER BY position DESC","FROM job_list WHERE id IN (SELECT value FROM json_each($ids)) ORDER BY position DESC LIMIT $limit OFFSET $offset");
+            cmd.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(ids));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
+        }
+        using var reader=cmd.ExecuteReader();
+        while(reader.Read())yield return new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11));
     }
     public int ActiveCount(){
         using var db=Open();using var cmd=db.CreateCommand();
@@ -84,10 +126,13 @@ public sealed class JobStore
         var from=Text(query,"from");var to=Text(query,"to");var person=Text(query,"person");var topic=Text(query,"topic");var bucket=Text(query,"bucket");var search=Text(query,"query").ToLowerInvariant();
         var violation=query.TryGetProperty("violation",out var violationNode)&&violationNode.ValueKind==JsonValueKind.True;
         var inverted=from.Length>0&&to.Length>0&&string.CompareOrdinal(from,to)>0;
-        var all=Slices();
-        var operators=new List<string>();var topics=new List<string>();var matched=new List<JobSlice>();var stats=new List<CallStat>();
+        using var db=Open();using var transaction=db.BeginTransaction();
+        RefreshListProjection(db,transaction);
+        var all=Slices(db,transaction);var allIds=new List<string>();
+        var operators=new List<string>();var topics=new List<string>();var matched=new List<string>();var stats=new List<CallStat>();
         var ready=0;var listen=0;var errors=0;var conflicts=0;
         foreach(var job in all){
+            allIds.Add(job.id);
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
             var analysisRoot=analysis.RootElement;var reviewRoot=review.RootElement;
             var jobTopic=StringOf(analysisRoot,"topic");var jobPerson=job.person??"";
@@ -108,14 +153,15 @@ public sealed class JobStore
             if(bucket=="errors"&&job.state is not ("error" or "cancelled" or "interrupted"))continue;
             if(bucket=="conflict"&&!conflict)continue;
             if(search.Length>0&&!(jobPerson+" "+job.title+" "+jobTopic).ToLowerInvariant().Contains(search))continue;
-            matched.Add(job);
+            matched.Add(job.id);
         }
         var pages=Math.Max(1,(int)Math.Ceiling(matched.Count/(double)size));if(page>pages)page=pages;
-        var items=matched.Skip((page-1)*size).Take(size).Select(job=>{
+        var items=Slices(db,transaction,matched.ToArray(),size,(page-1)*size).Select(job=>{
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
             return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"outcome")??"Не определён",ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"));
         }).ToList();
-        return new JobPage(items,matched.Count,matched.Count==0?1:page,size,operators,topics,matched.Select(j=>j.id).ToList(),all.Select(j=>j.id).ToList(),ready,listen,errors,conflicts,inverted,stats);
+        transaction.Commit();
+        return new JobPage(items,matched.Count,matched.Count==0?1:page,size,operators,topics,matched,allIds,ready,listen,errors,conflicts,inverted,stats);
     }
     static string Text(JsonElement query,string name)=>query.ValueKind==JsonValueKind.Object&&query.TryGetProperty(name,out var node)&&node.ValueKind==JsonValueKind.String?node.GetString()??"":"";
     static JsonDocument ParseJson(string json){try{return JsonDocument.Parse(string.IsNullOrWhiteSpace(json)?"{}":json);}catch{return JsonDocument.Parse("{}");}}
@@ -148,14 +194,19 @@ public sealed class JobStore
         }
         return total;
     }
-    internal void Save(Job job){
-        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO jobs(id,payload) VALUES($id,$payload) ON CONFLICT(id) DO UPDATE SET payload=$payload";
-        cmd.Parameters.AddWithValue("$id",job.id);cmd.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(job));cmd.ExecuteNonQuery();
+    internal void Save(Job job)=>SaveBatch(new[]{job});
+    private void SaveBatch(IEnumerable<Job> jobs,bool notify=true,string? auditAction=null){
+        using var db=Open();if(auditAction!=null)EnsureActivity(db);using var transaction=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=transaction;cmd.CommandText="INSERT INTO jobs(id,payload) VALUES($id,$payload) ON CONFLICT(id) DO UPDATE SET payload=$payload";
+        foreach(var job in jobs){
+        cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$id",job.id);cmd.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(job));cmd.ExecuteNonQuery();
+        if(auditAction!=null)AppendActivity(db,transaction,auditAction,job.id);
         if(job.state=="ready"){
-            using var version=db.CreateCommand();version.CommandText="INSERT INTO versions(jobId,payload,created) VALUES($id,$payload,$created)";
+            using var version=db.CreateCommand();version.Transaction=transaction;version.CommandText="INSERT INTO versions(jobId,payload,created) VALUES($id,$payload,$created)";
             version.Parameters.AddWithValue("$id",job.id);version.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(job));version.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));version.ExecuteNonQuery();
         }
-        Changed?.Invoke();
+        }
+        transaction.Commit();
+        if(notify)Changed?.Invoke();
     }
     public void Recover(){
         foreach(var j in List().Where(j=>j.state=="queued"||j.state=="transcribing"||j.state=="analyzing")){
@@ -169,6 +220,7 @@ public sealed class JobStore
         var dialog=pool.Find(c=>c.id==input.GetProperty("dialog").GetString());
         if(audio==null||dialog==null||audio.kind!="audio"||dialog.kind!="dialog")throw new InvalidOperationException("Выберите подключения распознавания и анализа.");
         if(!audio.enabled||!dialog.enabled||!audio.verified||!dialog.verified||!audio.approved||!dialog.approved)throw new InvalidOperationException("Оба подключения должны быть включены, проверены и разрешены для этих данных.");
+        AccessPolicy.DemandProcessing(audio.provider,audio.endpoint);AccessPolicy.DemandProcessing(dialog.provider,dialog.endpoint);
         var basis=input.GetProperty("basis").GetString()?.Trim()??"";
         var operatorId=input.GetProperty("operatorId").GetString();
         var directory=new DirectoryStore();
@@ -177,6 +229,7 @@ public sealed class JobStore
         var person=member.name;
         var regulationId=input.GetProperty("regulationId").GetString();
         var document=new RegulationStore().List().Find(r=>r.id==regulationId&&!r.archived)??throw new InvalidOperationException("Выберите доступную версию регламента.");
+        RegulationStore.ValidateCallDate(document,Text(input,"callDate"));
         var regulation=document.text;
         if(basis.Length==0||person.Length==0||regulation.Length==0)throw new InvalidOperationException("Укажите оператора, основание обработки и текст регламента.");
         return (audio,dialog,basis,member,center,document);
@@ -217,8 +270,9 @@ public sealed class JobStore
         var person=member.name;var regulation=document.text;
         var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
         return await Task.Run(async()=>{
+            var referenceSnapshot=JsonSerializer.Serialize(new ReferenceStore().ForDate(callDate));
             RememberHashes();
-            var known=List().Where(j=>j.contentHash.Length>0).GroupBy(j=>j.contentHash).ToDictionary(g=>g.Key,g=>(g.First().title,g.First().created));
+            var known=KnownHashes();
             var planned=new List<(string source,string hash,double duration)>();
             for(var i=0;i<files.Count;i++){
                 var file=files[i];var name=Path.GetFileName(file);
@@ -234,7 +288,7 @@ public sealed class JobStore
                     var when=DateTimeOffset.TryParse(existing.created,out var parsed)?parsed.ToLocalTime().ToString("dd.MM.yyyy HH:mm"):existing.created;
                     if(!confirmDuplicate($"Файл «{existing.title}» уже добавлялся {when}. Добавить «{name}» ещё раз?"))continue;
                 }
-                double duration;try{duration=await AudioConvert.Probe(file,CancellationToken.None)??0;}catch(InvalidOperationException error){throw new InvalidOperationException($"Не удалось декодировать «{name}». {error.Message}");}
+                double duration;try{duration=await AudioConvert.Probe(file,CancellationToken.None)??throw new InvalidOperationException("Проверка декодирования недоступна.");if(!double.IsFinite(duration)||duration<=0)throw new InvalidOperationException("Не определена положительная длительность записи.");}catch(InvalidOperationException error){throw new InvalidOperationException($"Не удалось декодировать «{name}». {error.Message}");}
                 planned.Add((file,hash,duration));
                 known[hash]=(name,DateTimeOffset.Now.ToString("O"));
             }
@@ -249,15 +303,22 @@ public sealed class JobStore
                     copied.Add((item.hash,item.duration,id,storedName,title));
                 }
             }catch{foreach(var made in copied){var path=Path.Combine(AudioDirectory,made.storedName);if(File.Exists(path))File.Delete(path);}throw;}
-            foreach(var item in copied)Save(new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId));
+            try{SaveBatch(copied.Select(item=>new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId,regulationFrom:document.effectiveFrom,regulationUntil:document.effectiveUntil,references:referenceSnapshot)),false);}
+            catch{foreach(var item in copied){var path=Path.Combine(AudioDirectory,item.storedName);if(File.Exists(path))File.Delete(path);}throw;}
+            Changed?.Invoke();
             if(copied.Count==0)return new ImportResult("Новых файлов нет: повтор уже есть в списке.",0);
             var skipped=files.Count-copied.Count;
             return new ImportResult(skipped>0?$"Файлы сохранены и поставлены в очередь. Повторные пропущены: {skipped}.":"Файлы сохранены и поставлены в очередь.",copied.Count);
         });
     }
+    private Dictionary<string,(string title,string created)> KnownHashes(){
+        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT json_extract(payload,'$.contentHash'),json_extract(payload,'$.title'),json_extract(payload,'$.created') FROM jobs WHERE coalesce(json_extract(payload,'$.contentHash'),'')<>'' ORDER BY rowid DESC";
+        using var reader=cmd.ExecuteReader();var result=new Dictionary<string,(string,string)>();while(reader.Read())result.TryAdd(ReadText(reader,0),(ReadText(reader,1),ReadText(reader,2)));return result;
+    }
     void RememberHashes(){
-        foreach(var job in List()){
-            if(job.contentHash.Length>0)continue;
+        var missing=new List<(string id,string file)>();
+        using(var db=Open()){using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,json_extract(payload,'$.file') FROM jobs WHERE coalesce(json_extract(payload,'$.contentHash'),'')=''";using var reader=cmd.ExecuteReader();while(reader.Read())missing.Add((reader.GetString(0),ReadText(reader,1)));}
+        foreach(var job in missing){
             var stored=Path.GetFileName(job.file??"");
             if(stored.Length==0||stored!=job.file)continue;
             var path=Path.Combine(AudioDirectory,stored);
@@ -274,31 +335,42 @@ public sealed class JobStore
         return value;
     }
     public void Retry(string id,Connections connections){
-        var j=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+        var j=Get(id);
         if(j.state=="queued"||j.state=="transcribing"||j.state=="analyzing")throw new InvalidOperationException("Запись уже обрабатывается.");
         Save(j with {state="queued",error=""});_=Run(connections);
     }
+    private static bool CredentialCompatible(Connection snapshot,Connection current)=>snapshot.provider==current.provider&&snapshot.kind==current.kind&&snapshot.auth==current.auth&&Uri.TryCreate(snapshot.endpoint.TrimEnd('/'),UriKind.Absolute,out var oldAddress)&&Uri.TryCreate(current.endpoint.TrimEnd('/'),UriKind.Absolute,out var newAddress)&&oldAddress.Equals(newAddress);
     internal async Task Run(Connections connections){
         await worker.WaitAsync();
         try{
             Job? job;
-            while(!stopping&&(job=List().LastOrDefault(j=>j.state=="queued"))!=null){
+            while(!stopping&&(job=NextQueued())!=null){
                 using var cancellation=new CancellationTokenSource();
-                lock(cancellationGate){if(List().Find(j=>j.id==job.id)?.state!="queued")continue;activeJobId=job.id;activeCancellation=cancellation;}
+                lock(cancellationGate){if(Get(job.id).state!="queued")continue;activeJobId=job.id;activeCancellation=cancellation;}
                 try{
                     if(job.transfer=="sent")throw new InvalidOperationException("Тело запроса могло уйти, идентификатор шага не записан. Нужно решение: повтор может создать вторую платную операцию. Новый запрос не отправлен.");
+                    RegulationStore.ValidateCallDate(job.regulationFrom,job.regulationUntil,job.callDate);
                     var pool=connections.Read();var a=pool.Find(c=>c.id==job.audio.id);var d=pool.Find(c=>c.id==job.dialog.id);
-                    if(a==null||d==null||!a.enabled||!d.enabled)throw new InvalidOperationException("Подключение отключено или удалено.");
+                    if(d==null||!d.enabled||!d.approved||!d.verified)throw new InvalidOperationException("Подключение анализа отключено, не проверено или разрешение отозвано.");
+                    if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация подключения изменилась. Выберите подключение повторного анализа явно; новый ключ не отправлен по старому адресу.");
+                    AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
                     if(job.transcript.Length==0){
+                        if(a==null||!a.enabled||!a.approved||!a.verified)throw new InvalidOperationException("Подключение распознавания отключено, не проверено или разрешение отозвано.");
+                        if(!CredentialCompatible(job.audio,a))throw new InvalidOperationException("Конфигурация распознавания изменилась. Старый снимок не совместим с новыми реквизитами; запрос не отправлен.");
+                        AccessPolicy.DemandProcessing(job.audio.provider,job.audio.endpoint);
                         job=job with {state="transcribing"};Save(job);
                         var source=Path.Combine(AudioDirectory,job.file);
                         var media=await AudioConvert.EnsureContainer(job.audio with {secret=a.secret},source,cancellation.Token);
-                        var transcript=await Connections.Transcribe(job.audio with {secret=a.secret},media,remote=>{job=job with{remoteId=remote,transfer="waiting"};Save(job);},job.remoteId,cancellation.Token,stage=>{job=job with{transfer=stage};Save(job);});
-                        if(string.IsNullOrWhiteSpace(transcript))throw new InvalidOperationException("Речь не распознана.");
-                        job=job with {transcript=transcript,segments=Connections.CurrentSegments,transfer="downloaded"};Save(job);
+                        var recognition=await Connections.TranscribeDetailed(job.audio with {secret=a.secret},media,remote=>{job=job with{remoteId=remote,transfer="waiting"};Save(job);},job.remoteId,cancellation.Token,stage=>{job=job with{transfer=stage};Save(job);},job.duration);
+                        if(string.IsNullOrWhiteSpace(recognition.text))throw new InvalidOperationException("Речь не распознана.");
+                        job=job with {transcript=recognition.text,segments=recognition.segments,transfer="downloaded"};Save(job);
                     }
+                    d=connections.Read().Find(c=>c.id==job.dialog.id);
+                    if(d==null||!d.enabled||!d.approved||!d.verified)throw new InvalidOperationException("Разрешение на анализ отозвано или подключение больше не проверено.");
+                    if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
+                    AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
                     job=job with {state="analyzing"};Save(job);
-                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments);
+                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);});
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
                     Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
@@ -311,8 +383,18 @@ public sealed class JobStore
 
     public void SetDuration(string id,double duration){
         if(!double.IsFinite(duration)||duration<=0||duration>86400)throw new InvalidOperationException("Некорректная длительность.");
-        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="UPDATE jobs SET payload=json_set(payload,'$.duration',$duration) WHERE id=$id";
-        cmd.Parameters.AddWithValue("$duration",duration);cmd.Parameters.AddWithValue("$id",id);cmd.ExecuteNonQuery();Changed?.Invoke();
+        var job=Get(id);
+        if(Math.Abs(job.duration-duration)<0.01)return;
+        var changed=job with{duration=duration,recordingCoverage=null};
+        if(job.recordingCoverage!=null)changed=changed with{analysis="",review="",state="needs-analysis"};
+        Save(changed);
+    }
+    public void ConfirmCoverage(string id,bool complete,bool transcriptComplete,string reason){
+        var job=Get(id);
+        if(job.state is "queued" or "transcribing" or "analyzing")throw new InvalidOperationException("Дождитесь остановки обработки.");
+        if(string.IsNullOrWhiteSpace(job.transcript)||job.duration<=0||!double.IsFinite(job.duration))throw new InvalidOperationException("Нужны расшифровка и длительность записи.");
+        if(string.IsNullOrWhiteSpace(reason)||reason.Length>10000)throw new InvalidOperationException("Укажите основание проверки записи и расшифровки.");
+        SaveBatch(new[]{job with{recordingCoverage=new RecordingCoverage(complete,transcriptComplete,job.duration,Environment.UserName,reason.Trim(),DateTimeOffset.Now.ToString("O")),analysis="",review="",state="needs-analysis"}},auditAction:"Проверка полноты записи");
     }
     public object Versions(string id){
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,payload,created FROM versions WHERE jobId=$id ORDER BY id DESC";cmd.Parameters.AddWithValue("$id",id);
@@ -320,7 +402,7 @@ public sealed class JobStore
     }
     public void Correct(string id,string outcome,string reason)=>Correct(id,outcome,reason,null);
     public void Correct(string id,string outcome,string reason,bool? conflict){
-        var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+        var job=Get(id);
         if(job.state!="ready")throw new InvalidOperationException("Дождитесь завершения анализа.");
         if(string.IsNullOrWhiteSpace(reason))throw new InvalidOperationException("Укажите основание ручной правки.");
         if(!new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}.Contains(outcome))throw new InvalidOperationException("Неизвестный исход.");
@@ -329,7 +411,7 @@ public sealed class JobStore
         var review=System.Text.Json.Nodes.JsonNode.Parse(job.review.Length>0?job.review:"{}")!.AsObject();
         review["outcome"]=outcome;review["reason"]=reason.Trim();review["reviewer"]=Environment.UserName;review["created"]=DateTimeOffset.Now.ToString("O");
         if(conflict.HasValue)review["conflict"]=conflict.Value;
-        Save(job with{review=review.ToJsonString()});
+        SaveBatch(new[]{job with{review=review.ToJsonString()}},auditAction:"Правка исхода");
     }
     static bool TranscriptQuote(string reason,string transcript){
         var client=string.Join("\n",transcript.Replace("\r\n","\n").Split('\n').Where(ClientLine));
@@ -350,7 +432,7 @@ public sealed class JobStore
     }
 
     public void CorrectCheck(string id,string checkId,string completeness,string correctness,string reason){
-        var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+        var job=Get(id);
         if(job.state!="ready")throw new InvalidOperationException("Дождитесь завершения анализа.");
         if(string.IsNullOrWhiteSpace(reason)||reason.Length>10000)throw new InvalidOperationException("Укажите основание правки (до 10 000 символов).");
         if(!new[]{"выполнено полностью","выполнено частично","не выполнено","не применимо","недостаточно данных","требует проверки"}.Contains(completeness)||!new[]{"соответствует справочнику","обнаружено несоответствие","несоответствие исправлено","не проверено","не применимо"}.Contains(correctness))throw new InvalidOperationException("Неизвестная оценка требования.");
@@ -360,32 +442,38 @@ public sealed class JobStore
         var checks=review["checks"] as System.Text.Json.Nodes.JsonObject;
         if(checks==null){checks=new();review["checks"]=checks;}
         checks[checkId]=JsonSerializer.SerializeToNode(new{completeness,correctness,reason=reason.Trim(),reviewer=Environment.UserName,created=DateTimeOffset.Now.ToString("O")});
-        Save(job with{review=review.ToJsonString()});
+        SaveBatch(new[]{job with{review=review.ToJsonString()}},auditAction:"Правка требования");
     }
 
     public void MarkTranscript(string id,Dictionary<int,string> roles,string reason){
-        var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+        var job=Get(id);
         if(job.transcript.Length==0||job.state=="queued"||job.state=="transcribing"||job.state=="analyzing")throw new InvalidOperationException("Сначала завершите текущую обработку.");
         if(string.IsNullOrWhiteSpace(reason))throw new InvalidOperationException("Укажите основание разметки участников.");
         var original=job.originalTranscript.Length>0?job.originalTranscript:job.transcript;
         var marked=TranscriptMarkup.Apply(original,roles);
         if(marked==job.transcript)throw new InvalidOperationException("Разметка не изменилась.");
         var review=JsonSerializer.Serialize(new{roles,reason,reviewer=Environment.UserName,created=DateTimeOffset.Now.ToString("O")});
-        var updated=job with{originalTranscript=original,transcript=marked,segments=TranscriptMarkup.ApplyRoles(job.segments,roles),transcriptVersion=job.transcriptVersion+1,transcriptReview=review,analysis="",review="",state="needs-analysis",error=""};
+        var updated=job with{originalTranscript=original,transcript=marked,segments=TranscriptMarkup.ApplyRoles(job.segments,roles),transcriptVersion=job.transcriptVersion+1,transcriptReview=review,analysis="",review="",recordingCoverage=null,state="needs-analysis",error=""};
         using(var db=Open()){
+            EnsureActivity(db);
             using var transaction=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
             cmd.CommandText="CREATE TABLE IF NOT EXISTS transcript_versions(jobId TEXT NOT NULL,version INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(jobId,version)); INSERT OR IGNORE INTO transcript_versions(jobId,version,payload) VALUES($id,$version,$payload)";
             cmd.Parameters.AddWithValue("$id",job.id);cmd.Parameters.AddWithValue("$version",job.transcriptVersion);cmd.Parameters.AddWithValue("$payload",JsonSerializer.Serialize(job));cmd.ExecuteNonQuery();
             cmd.Parameters["$version"].Value=updated.transcriptVersion;cmd.Parameters["$payload"].Value=JsonSerializer.Serialize(updated);cmd.ExecuteNonQuery();
-            cmd.CommandText="UPDATE jobs SET payload=$payload WHERE id=$id";cmd.ExecuteNonQuery();transaction.Commit();
+            cmd.CommandText="UPDATE jobs SET payload=$payload WHERE id=$id";cmd.ExecuteNonQuery();AppendActivity(db,transaction,"Разметка участников",job.id);transaction.Commit();
         }
         Changed?.Invoke();
     }
-    public void Reanalyze(string id,string dialogId,Connections connections){
-        var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+    public void Reanalyze(string id,string dialogId,Connections connections,string regulationId=""){
+        var job=Get(id);
         var dialog=connections.Read().Find(c=>c.id==dialogId&&c.kind=="dialog"&&c.enabled&&c.verified&&c.approved)??throw new InvalidOperationException("Выберите проверенное и разрешённое подключение анализа.");
         if(job.transcript.Length==0||job.state=="transcribing"||job.state=="analyzing"||job.state=="queued")throw new InvalidOperationException("Сначала завершите текущую обработку.");
-        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""}});_=Run(connections);
+        if(regulationId.Length>0){
+            var rules=new RegulationStore().List().Find(r=>r.id==regulationId&&!r.archived)??throw new InvalidOperationException("Выберите доступную версию регламента.");
+            RegulationStore.ValidateCallDate(rules,job.callDate);
+            job=job with{regulationId=rules.id,regulation=rules.text,regulationName=rules.name,regulationVersion=rules.version,regulationHash=rules.hash,regulationFrom=rules.effectiveFrom,regulationUntil=rules.effectiveUntil};
+        }
+        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},references=JsonSerializer.Serialize(new ReferenceStore().ForDate(job.callDate))});_=Run(connections);
     }
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};
@@ -399,7 +487,7 @@ public sealed class JobStore
         var result=new List<ReportVersion>();
         using var db=Open();using var transaction=db.BeginTransaction(deferred:true);
         var jobs=new List<Job>();
-        using(var query=db.CreateCommand()){query.Transaction=transaction;query.CommandText="SELECT payload FROM jobs ORDER BY rowid DESC";using var reader=query.ExecuteReader();while(reader.Read()){token.ThrowIfCancellationRequested();var job=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);if(ids==null||ids.Contains(job.id))jobs.Add(job);}}
+        using(var query=db.CreateCommand()){query.Transaction=transaction;query.CommandText=ids==null?"SELECT payload FROM jobs ORDER BY rowid DESC":"SELECT payload FROM jobs WHERE id IN (SELECT value FROM json_each($ids)) ORDER BY rowid DESC";if(ids!=null)query.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(ids));using var reader=query.ExecuteReader();while(reader.Read()){token.ThrowIfCancellationRequested();var job=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);jobs.Add(job);}}
         if(ids!=null&&ids.Distinct().Count()!=jobs.Count)throw new InvalidOperationException("Часть выбранных звонков уже отсутствует. Обновите список перед экспортом.");
         foreach(var job in jobs){
             token.ThrowIfCancellationRequested();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
@@ -425,8 +513,13 @@ public sealed class JobStore
     internal void WriteXlsx(string fileName,string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default)=>ReportWriter.Write(fileName,ReportRows(ids,versions,token),token);
 
 
+    private static void AppendActivity(SqliteConnection db,SqliteTransaction transaction,string action,string jobId){
+        using var cmd=db.CreateCommand();cmd.Transaction=transaction;
+        cmd.CommandText="INSERT INTO activity_log(created,actor,action,jobId,detail) VALUES($created,$actor,$action,$jobId,NULL)";
+        cmd.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.Parameters.AddWithValue("$action",action);cmd.Parameters.AddWithValue("$jobId",jobId);cmd.ExecuteNonQuery();
+    }
     public void RecordActivity(string action,string? jobId,string? detail){
-        if(action is not ("Открытие карточки" or "PDF" or "Excel" or "JSON" or "Резервная копия" or "Восстановление"))throw new InvalidOperationException("Неизвестное действие журнала.");
+        if(action is not ("Открытие карточки" or "PDF" or "Excel" or "JSON" or "Резервная копия" or "Восстановление" or "Проверка полноты записи"))throw new InvalidOperationException("Неизвестное действие журнала.");
         jobId=string.IsNullOrWhiteSpace(jobId)?null:jobId.Trim();
         detail=string.IsNullOrWhiteSpace(detail)?null:detail.Trim();
         if(jobId is {Length:>80}||detail is {Length:>80})throw new InvalidOperationException("Деталь журнала длиннее короткой подписи.");
@@ -437,7 +530,7 @@ public sealed class JobStore
     }
     public void RecordOpen(string? jobId){
         jobId=jobId?.Trim()??"";
-        if(jobId.Length==0||List().All(j=>j.id!=jobId))throw new InvalidOperationException("Запись не найдена.");
+        Get(jobId);
         RecordActivity("Открытие карточки",jobId,null);
     }
     public List<ActivityRow> Activity(){
@@ -470,14 +563,56 @@ public sealed class JobStore
             using(var destination=new SqliteConnection("Data Source="+snapshot+";Pooling=False")){destination.Open();source.BackupDatabase(destination);}
             using var zip=ZipFile.Open(target+".tmp",ZipArchiveMode.Create);
             zip.CreateEntryFromFile(snapshot,"skyinsight.db",CompressionLevel.Optimal);
-            using var db=new SqliteConnection("Data Source="+snapshot+";Mode=ReadOnly;Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM jobs";
-            using var reader=cmd.ExecuteReader();while(reader.Read()){var job=JsonSerializer.Deserialize<Job>(reader.GetString(0))!;var path=Path.Combine(AudioDirectory,job.file);if(File.Exists(path))zip.CreateEntryFromFile(path,"Audio/"+job.file,CompressionLevel.NoCompression);}
+            using var db=new SqliteConnection("Data Source="+snapshot+";Mode=ReadOnly;Pooling=False");db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT DISTINCT json_extract(payload,'$.file') FROM jobs";
+            using var reader=cmd.ExecuteReader();while(reader.Read()){var file=ReadText(reader,0);if(file!=Path.GetFileName(file)||file.Contains('/')||file.Contains('\\'))throw new InvalidOperationException("Недопустимый путь аудио.");var path=Path.Combine(AudioDirectory,file);if(File.Exists(path))zip.CreateEntryFromFile(path,"Audio/"+file,CompressionLevel.NoCompression);}
             if(Directory.Exists(RegulationStore.DirectoryPath))foreach(var file in Directory.GetFiles(RegulationStore.DirectoryPath))zip.CreateEntryFromFile(file,"Regulations/"+Path.GetFileName(file),CompressionLevel.Optimal);
+            if(File.Exists(RetentionStore.DeletionLedger))zip.CreateEntryFromFile(RetentionStore.DeletionLedger,"retention-deletions.jsonl",CompressionLevel.Optimal);
             var entry=zip.CreateEntry("README.txt");using(var writer=new StreamWriter(entry.Open()))writer.Write("Sky Insight: согласованный снимок SQLite и оригиналы аудио. Ключи не включены. После восстановления настройте подключения под своей учётной записью Windows.");
             zip.Dispose();File.Move(target+".tmp",target,true);
             return ("Создана копия базы и оригиналов аудио. Ключи не включены.",name);
         }finally{if(File.Exists(snapshot))File.Delete(snapshot);}
     }
+    internal static long ValidateArchive(ZipArchive zip,long freeBytes){
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);long total=0;
+        foreach(var entry in zip.Entries){
+            if(!names.Add(entry.FullName))throw new InvalidOperationException("Архив содержит повторяющиеся имена файлов.");
+            var included=entry.FullName is "skyinsight.db" or "retention-deletions.jsonl"||entry.FullName.StartsWith("Audio/",StringComparison.Ordinal)||entry.FullName.StartsWith("Regulations/",StringComparison.Ordinal);
+            if(!included)continue;
+            var name=entry.FullName.Contains('/')?entry.FullName[(entry.FullName.IndexOf('/')+1)..]:entry.FullName;
+            if(name.Length==0&&entry.Length==0)continue;
+            if(name.Length==0||name!=Path.GetFileName(name)||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||name.Contains('/')||name.Contains('\\'))throw new InvalidOperationException("Недопустимый путь в архиве.");
+            try{total=checked(total+entry.Length);}catch(OverflowException){throw new InvalidOperationException("Некорректный распакованный размер архива.");}
+        }
+        if(zip.GetEntry("skyinsight.db")==null)throw new InvalidOperationException("В архиве нет базы Sky Insight.");
+        const long margin=64L*1024*1024;if(freeBytes<margin||total>freeBytes-margin)throw new InvalidOperationException("Недостаточно свободного места для распаковки и восстановления.");return total;
+    }
+    internal static void ValidateRestoredFiles(string source,string destination,ISet<string>? excluded=null){
+        if(!Directory.Exists(source))return;
+        var files=Directory.GetFiles(source).Where(file=>excluded==null||!excluded.Contains(Path.GetFileName(file))).ToArray();
+        foreach(var file in files){
+            var target=Path.Combine(destination,Path.GetFileName(file));if(!File.Exists(target))continue;
+            using var incoming=File.OpenRead(file);using var current=File.OpenRead(target);
+            if(!SHA256.HashData(incoming).AsSpan().SequenceEqual(SHA256.HashData(current)))throw new InvalidOperationException("Содержимое одноимённого файла отличается. Восстановление остановлено до замены базы.");
+        }
+    }
+    internal static void CopyRestoredFiles(string source,string destination,ISet<string>? excluded=null){
+        ValidateRestoredFiles(source,destination,excluded);
+        if(!Directory.Exists(source))return;
+        Directory.CreateDirectory(destination);
+        var created=new List<string>();
+        try{
+            foreach(var file in Directory.GetFiles(source).Where(file=>excluded==null||!excluded.Contains(Path.GetFileName(file)))){
+                var target=Path.Combine(destination,Path.GetFileName(file));if(File.Exists(target))continue;
+                using var input=File.OpenRead(file);
+                using var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                created.Add(target);input.CopyTo(output);output.Flush(true);
+            }
+        }catch{
+            foreach(var target in created){try{File.Delete(target);}catch{/* Preserve original error; files can be retried on the next restore. */}}
+            throw;
+        }
+    }
+
     public object Restore(){
         if(worker.CurrentCount==0)throw new InvalidOperationException("Дождитесь завершения обработки перед восстановлением.");
         var picker=new Microsoft.Win32.OpenFileDialog{Filter="Резервная копия Sky Insight|*.zip"};
@@ -486,6 +621,8 @@ public sealed class JobStore
         var temporary=Path.Combine(DataDirectory,"Restore-"+Guid.NewGuid());Directory.CreateDirectory(temporary);
         try{
             using(var zip=ZipFile.OpenRead(picker.FileName)){
+                ValidateArchive(zip,new DriveInfo(Path.GetPathRoot(temporary)!).AvailableFreeSpace);
+                var ledger=zip.GetEntry("retention-deletions.jsonl");if(ledger!=null){if(ledger.Length>10*1024*1024)throw new InvalidOperationException("Журнал удалений в архиве слишком большой.");ledger.ExtractToFile(Path.Combine(temporary,"retention-deletions.jsonl"));}
                 var database=zip.GetEntry("skyinsight.db")??throw new InvalidOperationException("В архиве нет базы Sky Insight.");
                 database.ExtractToFile(Path.Combine(temporary,"skyinsight.db"));
                 foreach(var entry in zip.Entries.Where(e=>e.FullName.StartsWith("Audio/",StringComparison.Ordinal)||e.FullName.StartsWith("Regulations/",StringComparison.Ordinal))){
@@ -495,10 +632,16 @@ public sealed class JobStore
                 }
             }
             using(var check=new SqliteConnection("Data Source="+Path.Combine(temporary,"skyinsight.db")+";Pooling=False")){check.Open();using var cmd=check.CreateCommand();cmd.CommandText="PRAGMA integrity_check";if((string?)cmd.ExecuteScalar()!="ok")throw new InvalidOperationException("Копия базы повреждена.");cmd.CommandText="SELECT payload FROM jobs";using var reader=cmd.ExecuteReader();while(reader.Read()){var job=JsonSerializer.Deserialize<Job>(reader.GetString(0))??throw new InvalidOperationException("Неверный формат записи.");if(job.file!=Path.GetFileName(job.file))throw new InvalidOperationException("Неверный путь аудио.");}}
+            RetentionStore.MergeDeletionLedger(Path.Combine(temporary,"retention-deletions.jsonl"));
+            var excludedAudio=RetentionStore.SanitizeRestored(Path.Combine(temporary,"skyinsight.db"));
+            RetentionStore.MergePendingCleanup(Path.Combine(DataDirectory,"skyinsight.db"),Path.Combine(temporary,"skyinsight.db"));
             var safety=CreateBackup();
+            ValidateRestoredFiles(Path.Combine(temporary,"Audio"),AudioDirectory,excludedAudio);
+            ValidateRestoredFiles(Path.Combine(temporary,"Regulations"),RegulationStore.DirectoryPath);
+            CopyRestoredFiles(Path.Combine(temporary,"Audio"),AudioDirectory,excludedAudio);
+            CopyRestoredFiles(Path.Combine(temporary,"Regulations"),RegulationStore.DirectoryPath);
             using(var source=new SqliteConnection("Data Source="+Path.Combine(temporary,"skyinsight.db")+";Pooling=False")){source.Open();using var destination=Open();source.BackupDatabase(destination);}
-            if(Directory.Exists(Path.Combine(temporary,"Audio")))foreach(var file in Directory.GetFiles(Path.Combine(temporary,"Audio")))File.Copy(file,Path.Combine(AudioDirectory,Path.GetFileName(file)),true);
-            if(Directory.Exists(Path.Combine(temporary,"Regulations"))){Directory.CreateDirectory(RegulationStore.DirectoryPath);foreach(var file in Directory.GetFiles(Path.Combine(temporary,"Regulations")))File.Copy(file,Path.Combine(RegulationStore.DirectoryPath,Path.GetFileName(file)),true);}
+            new RetentionStore().CleanFiles();
             Recover();RecordActivity("Резервная копия",null,safety.name);RecordActivity("Восстановление",null,null);Changed?.Invoke();return new{message="База и аудио восстановлены. Проверьте подключения перед повторной обработкой."};
         }finally{if(Directory.Exists(temporary))Directory.Delete(temporary,true);}
     }
