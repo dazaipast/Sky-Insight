@@ -11,7 +11,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local");
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed class JobStore
 {
@@ -55,7 +55,12 @@ public sealed class JobStore
         }
         Changed?.Invoke();
     }
-    public void Recover(){foreach(var j in List().Where(j=>j.state=="queued"||j.state=="transcribing"||j.state=="analyzing"))Save(j with {state="interrupted",error="Обработка прервана. Повторите вручную: повторный запрос может тарифицироваться."});}
+    public void Recover(){
+        foreach(var j in List().Where(j=>j.state=="queued"||j.state=="transcribing"||j.state=="analyzing")){
+            if(j.transfer=="sent")Save(j with{state="error",error="Тело запроса могло уйти, идентификатор шага не записан. Нужно решение: повтор может создать вторую платную операцию. Новый запрос не отправлен."});
+            else Save(j with{state="interrupted",error=string.IsNullOrEmpty(j.remoteId)?"Обработка прервана. Повторите вручную: повторный запрос может тарифицироваться.":"Обработка прервана. Идентификатор сохранён; повтор не создаёт новую платную операцию, пока этот идентификатор жив. Удалённая задача не отменена."});
+        }
+    }
     internal (Connection audio,Connection dialog,string basis,Operator member,Center center,Regulation document) PrepareImport(JsonElement input,Connections connections){
         var pool=connections.Read();
         var audio=pool.Find(c=>c.id==input.GetProperty("audio").GetString());
@@ -81,7 +86,12 @@ public sealed class JobStore
         if(callDate.Length>0){if(!DateTimeOffset.TryParse(callDate,out var parsedDate))throw new InvalidOperationException("Некорректная дата звонка.");callDate=parsedDate.ToString("O");}
         var picker=new Microsoft.Win32.OpenFileDialog{Filter="Аудиозаписи|*.mp3;*.wav;*.m4a;*.ogg;*.flac",Multiselect=true};
         if(picker.ShowDialog()!=true)return new{cancelled=true};
-        foreach(var file in picker.FileNames){if(new FileInfo(file).Length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");}
+        var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
+        foreach(var file in picker.FileNames){
+            var length=new FileInfo(file).Length;
+            if(length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");
+            if(!string.IsNullOrEmpty(root)&&new DriveInfo(root).AvailableFreeSpace<length+16*1024*1024)throw new InvalidOperationException("Недостаточно свободного места для копии записи в Audio/.");
+        }
         foreach(var file in picker.FileNames){
             var id=Guid.NewGuid().ToString();var target=Path.Combine(AudioDirectory,id+Path.GetExtension(file));
             File.Copy(file,target);
@@ -103,14 +113,22 @@ public sealed class JobStore
                 using var cancellation=new CancellationTokenSource();
                 lock(cancellationGate){if(List().Find(j=>j.id==job.id)?.state!="queued")continue;activeJobId=job.id;activeCancellation=cancellation;}
                 try{
+                    if(job.transfer=="sent")throw new InvalidOperationException("Тело запроса могло уйти, идентификатор шага не записан. Нужно решение: повтор может создать вторую платную операцию. Новый запрос не отправлен.");
                     var pool=connections.Read();var a=pool.Find(c=>c.id==job.audio.id);var d=pool.Find(c=>c.id==job.dialog.id);
                     if(a==null||d==null||!a.enabled||!d.enabled)throw new InvalidOperationException("Подключение отключено или удалено.");
-                    if(job.transcript.Length==0){job=job with {state="transcribing"};Save(job);var transcript=await Connections.Transcribe(job.audio with {secret=a.secret},Path.Combine(AudioDirectory,job.file),remote=>{job=job with{remoteId=remote};Save(job);},job.remoteId,cancellation.Token);if(string.IsNullOrWhiteSpace(transcript))throw new InvalidOperationException("Речь не распознана.");job=job with {transcript=transcript};Save(job);}
+                    if(job.transcript.Length==0){
+                        job=job with {state="transcribing"};Save(job);
+                        var source=Path.Combine(AudioDirectory,job.file);
+                        var media=await AudioConvert.EnsureContainer(job.audio with {secret=a.secret},source,cancellation.Token);
+                        var transcript=await Connections.Transcribe(job.audio with {secret=a.secret},media,remote=>{job=job with{remoteId=remote,transfer="waiting"};Save(job);},job.remoteId,cancellation.Token,stage=>{job=job with{transfer=stage};Save(job);});
+                        if(string.IsNullOrWhiteSpace(transcript))throw new InvalidOperationException("Речь не распознана.");
+                        job=job with {transcript=transcript,segments=Connections.CurrentSegments,transfer="downloaded"};Save(job);
+                    }
                     job=job with {state="analyzing"};Save(job);
-                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token);
+                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments);
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
-                    Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая операция могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
+                    Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
                 }catch(Exception e){Save(job with {state="error",error=e is InvalidOperationException?e.Message:"Ошибка соединения или формата ответа. Данные сохранены; повтор доступен вручную."});}
                 finally{lock(cancellationGate){activeJobId=null;activeCancellation=null;}}
             }
@@ -162,7 +180,7 @@ public sealed class JobStore
         var marked=TranscriptMarkup.Apply(original,roles);
         if(marked==job.transcript)throw new InvalidOperationException("Разметка не изменилась.");
         var review=JsonSerializer.Serialize(new{roles,reason,reviewer=Environment.UserName,created=DateTimeOffset.Now.ToString("O")});
-        var updated=job with{originalTranscript=original,transcript=marked,transcriptVersion=job.transcriptVersion+1,transcriptReview=review,analysis="",review="",state="needs-analysis",error=""};
+        var updated=job with{originalTranscript=original,transcript=marked,segments=TranscriptMarkup.ApplyRoles(job.segments,roles),transcriptVersion=job.transcriptVersion+1,transcriptReview=review,analysis="",review="",state="needs-analysis",error=""};
         using(var db=Open()){
             using var transaction=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
             cmd.CommandText="CREATE TABLE IF NOT EXISTS transcript_versions(jobId TEXT NOT NULL,version INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(jobId,version)); INSERT OR IGNORE INTO transcript_versions(jobId,version,payload) VALUES($id,$version,$payload)";

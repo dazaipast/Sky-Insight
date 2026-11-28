@@ -42,7 +42,20 @@ correctness: "соответствует справочнику", "обнару�
         }
         return output;
     }
-    public static string Validate(string json,string transcript,string regulation){
+    private static bool InDefect(JsonNode? evidence,string segments){
+        if(string.IsNullOrWhiteSpace(segments)||evidence?["startSeconds"] is not JsonValue stamp||!stamp.TryGetValue<double>(out var seconds))return false;
+        JsonArray? rows;
+        try{rows=JsonNode.Parse(segments) as JsonArray;}catch(JsonException){return false;}
+        if(rows==null)return false;
+        foreach(var item in rows){
+            if(string.IsNullOrWhiteSpace(Text(item?["defect"])))continue;
+            if(item?["startSeconds"] is not JsonValue start||!start.TryGetValue<double>(out var from))continue;
+            var to=item["endSeconds"] is JsonValue end&&end.TryGetValue<double>(out var until)?until:from;
+            if(seconds>=from&&seconds<=to)return true;
+        }
+        return false;
+    }
+    public static string Validate(string json,string transcript,string regulation,string segments="[]"){
         JsonObject root;
         try{root=JsonNode.Parse(json) as JsonObject??throw new JsonException();}
         catch(JsonException){throw new InvalidOperationException("Модель вернула некорректный JSON.");}
@@ -53,13 +66,13 @@ correctness: "соответствует справочнику", "обнару�
         if(!new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}.Contains(outcome))throw new InvalidOperationException("Неизвестный исход разговора.");
         var outcomeEvidence=Evidence(root["outcomeEvidence"],transcript);
         if(outcome is "Клиент согласился" or "Клиент ушёл"){
-            if(!outcomeEvidence.Any(e=>Text(e?["speaker"])=="клиент")){
+            if(!outcomeEvidence.Any(e=>Text(e?["speaker"])=="клиент"&&!InDefect(e,segments))){
                 outcome="Недостаточно данных";warnings.Add("Исход не подтверждён репликой с установленным авторством клиента.");
             }
         }
         var conflictEvidence=Evidence(root["conflictEvidence"],transcript);
         var conflict=root["conflict"] is JsonValue flag&&flag.TryGetValue<bool>(out var yes)&&yes;
-        conflict=conflict&&outcome=="Клиент ушёл"&&conflictEvidence.Any(e=>Text(e?["speaker"])=="клиент");
+        conflict=conflict&&outcome=="Клиент ушёл"&&conflictEvidence.Any(e=>Text(e?["speaker"])=="клиент"&&!InDefect(e,segments));
         var normalized=new JsonArray();var assessed=0;var unknown=0;var notApplicable=0;var review=0;
         foreach(var value in checks){
             if(value is not JsonObject check)throw new InvalidOperationException("Некорректный пункт анализа.");
@@ -70,12 +83,12 @@ correctness: "соответствует справочнику", "обнару�
             if(!Completeness.Contains(completeness)||!Correctness.Contains(correctness))throw new InvalidOperationException("Неизвестный статус полноты или корректности.");
             var evidence=Evidence(check["evidence"],transcript);
             if(completeness is "выполнено полностью" or "выполнено частично"){
-                if(!evidence.Any(e=>Text(e?["speaker"])=="оператор")){completeness="недостаточно данных";correctness="не проверено";warnings.Add("Авторство оператора не подтверждено: "+requirement);}
+                if(!evidence.Any(e=>Text(e?["speaker"])=="оператор"&&!InDefect(e,segments))){completeness="недостаточно данных";correctness="не проверено";warnings.Add(evidence.Any(e=>InDefect(e,segments))?"Интервал с дефектом записи не оценивает оператора: "+requirement:"Авторство оператора не подтверждено: "+requirement);}
             }
             if(completeness=="не выполнено"){completeness="недостаточно данных";warnings.Add("Отсутствие действия требует проверки полного доступного интервала: "+requirement);}
             if(completeness=="не применимо")correctness="не применимо";
             else if(completeness=="недостаточно данных"||completeness=="требует проверки")correctness="не проверено";
-            if(correctness!="не проверено"&&correctness!="не применимо"&&!evidence.Any(e=>Text(e?["speaker"])=="оператор"))correctness="не проверено";
+            if(correctness!="не проверено"&&correctness!="не применимо"&&!evidence.Any(e=>Text(e?["speaker"])=="оператор"&&!InDefect(e,segments)))correctness="не проверено";
             var reference=Text(check["referenceQuote"]);var correctValue=Text(check["correctValue"]);
             if(correctness=="обнаружено несоответствие"||correctness=="несоответствие исправлено"){
                 if(reference.Length==0||!regulation.Contains(reference,StringComparison.Ordinal)||correctValue.Length==0){correctness="не проверено";warnings.Add("Нет подтверждённого источника правильного значения: "+requirement);}
