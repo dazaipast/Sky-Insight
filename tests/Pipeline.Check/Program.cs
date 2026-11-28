@@ -10,6 +10,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using SkyInsight;
+AccessPolicy.TestConfiguration=()=>new AccessConfiguration(new[]{"S-1-5-18"},Array.Empty<string>(),new[]{new ProcessingPermission("https://stt.api.cloud.yandex.net/stt/v3","Synthetic recipient","RU","Synthetic test only",DateTimeOffset.Now.AddDays(1).ToString("O"))});
 var folder=Path.Combine(Path.GetTempPath(),"sky-pipeline-"+Guid.NewGuid());
 Directory.CreateDirectory(folder);
 JobStore.DataDirectory=folder;JobStore.AudioDirectory=Path.Combine(folder,"Audio");
@@ -37,12 +38,15 @@ var job=new Job("test","test.ogg","Test operator",DateTimeOffset.Now.ToString("O
 store.Save(job);
 int transcriptions=0,analyses=0;
 Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
- if(request.RequestUri!.AbsolutePath.EndsWith("transcriptions")){transcriptions++;return JsonSerializer.Serialize(new{text="Hello, I am Anna."});}
- analyses++;return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=JsonSerializer.Serialize(new{outcome="Согласие",checks=Array.Empty<object>()})}}}});
+ if(request.RequestUri!.AbsolutePath.EndsWith("transcriptions")){transcriptions++;return JsonSerializer.Serialize(new{text="Hello, I am Anna.",segments=new[]{new{start=12.25,end=15.75,speaker="1",text="Hello, I am Anna."}}});}
+ analyses++;return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=JsonSerializer.Serialize(new{topic="synthetic",summary="synthetic",reason="synthetic",conflict=false,outcome="Согласие",checks=Array.Empty<object>()})}}}});
 }));
 await store.Run(vault);
 var ready=store.List().Single();
 if(ready.state!="ready"||ready.transcript.Length==0||ready.analysis.Length==0)throw new Exception("Pipeline did not commit result");
+using(var savedSegments=JsonDocument.Parse(new JobStore().Get("test").segments)){
+ if(savedSegments.RootElement.GetArrayLength()!=1||savedSegments.RootElement[0].GetProperty("startSeconds").GetDouble()!=12.25||savedSegments.RootElement[0].GetProperty("endSeconds").GetDouble()!=15.75)throw new Exception("Pipeline lost asynchronous STT segments in SQLite");
+}
 if(JsonSerializer.Serialize(ready).Contains("synthetic-key"))throw new Exception("Secret in persisted job");
 store.Save(ready with{state="queued"});
 await store.Run(vault);
@@ -138,7 +142,7 @@ if(store.List().Single().state!="cancelled"||AudioConvert.Busy!=0)throw new Exce
 AudioConvert.TestConvert=null;
 var defectTranscript="[00:12] Клиент: Я уже у конкурента.";
 var defectSegments=JsonSerializer.Serialize(new[]{new{id="seg-1",startSeconds=12.0,endSeconds=13.0,speaker="1",role="клиент",confidence=(double?)null,defect="неразборчиво"}});
-var defectAnalysis=JsonSerializer.Serialize(new{outcome="Клиент ушёл",conflict=true,outcomeEvidence=new[]{"Я уже у конкурента."},conflictEvidence=new[]{"Я уже у конкурента."},checks=new[]{new{requirement="Представиться",requirementType="обязательное",regulationQuote="Operator must introduce themselves.",completeness="не выполнено",correctness="не проверено",evidence=Array.Empty<string>()}}});
+var defectAnalysis=JsonSerializer.Serialize(new{topic="synthetic",summary="synthetic",reason="synthetic",outcome="Клиент ушёл",conflict=true,outcomeEvidence=new[]{"Я уже у конкурента."},conflictEvidence=new[]{"Я уже у конкурента."},checks=new[]{new{explanation="synthetic defect",requirement="Представиться",requirementType="обязательное",regulationQuote="Operator must introduce themselves.",completeness="не выполнено",correctness="не проверено",evidence=Array.Empty<string>()}}});
 using(var defect=JsonDocument.Parse(AnalysisContract.Validate(defectAnalysis,defectTranscript,"Operator must introduce themselves.",defectSegments))){
  if(defect.RootElement.GetProperty("conflict").GetBoolean())throw new Exception("Audio defect set conflict");
  if(defect.RootElement.GetProperty("checks")[0].GetProperty("completeness").GetString()=="не выполнено")throw new Exception("Audio defect marked a requirement failed");
@@ -206,8 +210,9 @@ try{
  try{await store.AcceptFiles(batchInput.RootElement,vault,new[]{sample,other},_=>true,null);throw new Exception("One external id accepted for two files");}catch(InvalidOperationException ex){if(!ex.Message.Contains("одного файла"))throw;}
  using var plainInput=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=liveRegulation.id,basis="Synthetic basis",externalId=""}));
  AudioConvert.TestProbe=(_,_)=>Task.FromResult<double?>(null);
- var unprobed=await store.AcceptFiles(plainInput.RootElement,vault,new[]{other},_=>true,null);
- if(unprobed.queued!=1||store.List().Single(j=>j.title=="two.wav").duration!=0)throw new Exception("Missing probe blocked a supported file");
+ var beforeUnprobed=store.List().Count;
+ try{await store.AcceptFiles(plainInput.RootElement,vault,new[]{other},_=>true,null);throw new Exception("Unverified audio accepted");}catch(InvalidOperationException){}
+ if(store.List().Count!=beforeUnprobed)throw new Exception("Unverified audio was saved");
  AudioConvert.TestProbe=(_,_)=>throw new InvalidOperationException("bad audio");
  var broken=Path.Combine(folder,"broken.wav");File.WriteAllBytes(broken,new byte[]{9});
  var stored=store.List().Count;
@@ -260,6 +265,120 @@ using var invertedQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=1,p
 if(!store.Page(invertedQuery.RootElement).inverted||store.Page(invertedQuery.RootElement).total!=0)throw new Exception("Inverted dates still returned calls");
 try{store.Get("missing-page");throw new Exception("Missing call was opened");}catch(InvalidOperationException){}
 Console.WriteLine("List page: fifty-row pages, filters and transcript loaded only for the opened call OK");
+var coverageJob=store.Get("page-a");store.SetDuration(coverageJob.id,90);
+var beforeCoverage=store.Get(coverageJob.id);var auditCount=store.Activity().Count;
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TRIGGER fail_coverage_audit BEFORE INSERT ON activity_log WHEN new.action='Проверка полноты записи' BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END";cmd.ExecuteNonQuery();}
+try{
+ try{store.ConfirmCoverage(coverageJob.id,true,true,"Synthetic failed attestation");throw new Exception("Audit failure ignored");}catch(Microsoft.Data.Sqlite.SqliteException){}
+ if(store.Get(coverageJob.id)!=beforeCoverage||store.Activity().Count!=auditCount)throw new Exception("Audit failure left coverage mutation committed");
+}finally{
+ using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER fail_coverage_audit";cmd.ExecuteNonQuery();
+}
+store.ConfirmCoverage(coverageJob.id,true,true,"Listened to full recording and checked transcript");
+if(store.Activity().Count!=auditCount+1)throw new Exception("Successful coverage did not append exactly one audit event");
+var certified=store.Get(coverageJob.id);
+if(certified.recordingCoverage is not {recordingComplete:true,transcriptComplete:true}||certified.state!="needs-analysis"||certified.analysis.Length!=0)throw new Exception("Coverage was not persisted or analysis stayed current");
+if(new JobStore().Get(coverageJob.id).recordingCoverage?.created.Length==0)throw new Exception("Coverage audit timestamp missing");
+store.SetDuration(coverageJob.id,100);
+if(store.Get(coverageJob.id).recordingCoverage!=null)throw new Exception("Changed duration kept old attestation");
+try{store.ConfirmCoverage(coverageJob.id,true,true,"");throw new Exception("Empty coverage reason accepted");}catch(InvalidOperationException){}
+Console.WriteLine("Recording coverage: persisted attestation, stale analysis and duration invalidation OK");
+
+var projectionJob=store.Get("page-b");
+var privateAnalysis=JsonSerializer.Serialize(new{topic="projection-fixture",summary="brief",outcome="Клиент ушёл",checks=new[]{new{id="c1",requirementType="обязательное",completeness="не выполнено",correctness="обнаружено несоответствие",evidence=new[]{new{quote="PRIVATE-EVIDENCE-7741"}}}}});
+var privateReview=JsonSerializer.Serialize(new{checks=new{c1=new{completeness="выполнено полностью",correctness="соответствует справочнику",reason="PRIVATE-REVIEW-7741"}}});
+store.Save(projectionJob with{analysis=privateAnalysis,review=privateReview,transcript="PRIVATE-TRANSCRIPT-7741"});
+using var projectionQuery=JsonDocument.Parse("{\"topic\":\"projection-fixture\",\"pageSize\":1}");
+var projected=store.Page(projectionQuery.RootElement);
+if(projected.total!=1||projected.stats.Single(s=>s.title==projectionJob.title).wrong!=0)throw new Exception("Manual review not refreshed in projection");
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){
+ db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM job_list WHERE id='page-b'";
+ var compact=(string)cmd.ExecuteScalar()!;
+ if(compact.Contains("PRIVATE-"))throw new Exception("Projection retained transcript, evidence or review commentary");
+ cmd.CommandText="SELECT count(*) FROM job_list_dirty";if(Convert.ToInt32(cmd.ExecuteScalar())!=0)throw new Exception("Projection left dirty rows");
+ cmd.CommandText="DELETE FROM jobs WHERE id='page-b'";cmd.ExecuteNonQuery();
+}
+if(store.Page(projectionQuery.RootElement).total!=0)throw new Exception("Deleted call stayed in projection");
+Console.WriteLine("Projection: updates, manual counters, deleted rows and omission of private text OK");
+
+var atomicJob=store.Get("page-c");
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TRIGGER fail_version BEFORE INSERT ON versions WHEN new.jobId='page-c' BEGIN SELECT RAISE(ABORT,'synthetic version failure'); END";cmd.ExecuteNonQuery();}
+try{store.Save(atomicJob with{state="ready",analysis="{\"outcome\":\"Клиент согласился\",\"checks\":[]}"});throw new Exception("Injected version failure ignored");}catch(Microsoft.Data.Sqlite.SqliteException){}
+if(store.Get(atomicJob.id).state!=atomicJob.state||store.Get(atomicJob.id).analysis!=atomicJob.analysis)throw new Exception("Failed history write left ready call without version");
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER fail_version";cmd.ExecuteNonQuery();}
+Console.WriteLine("Result and history atomicity: injected version failure rolls back call OK");
+
+var batchOne=Path.Combine(folder,"batch-one.wav");var batchTwo=Path.Combine(folder,"batch-two.wav");File.WriteAllBytes(batchOne,new byte[]{11,12,13});File.WriteAllBytes(batchTwo,new byte[]{14,15,16});
+using var batchQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=liveRegulation.id,basis="synthetic"}));
+var jobsBeforeBatch=store.List().Count;var filesBeforeBatch=Directory.GetFiles(JobStore.AudioDirectory).Length;
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TRIGGER fail_batch BEFORE INSERT ON jobs WHEN json_extract(new.payload,'$.title')='batch-two.wav' BEGIN SELECT RAISE(ABORT,'synthetic batch failure'); END";cmd.ExecuteNonQuery();}
+AudioConvert.TestProbe=(_,_)=>Task.FromResult<double?>(20);
+try{
+ try{await store.AcceptFiles(batchQuery.RootElement,vault,new[]{batchOne,batchTwo},_=>true,null);throw new Exception("Batch failure ignored");}catch(Microsoft.Data.Sqlite.SqliteException){}
+ if(store.List().Count!=jobsBeforeBatch||Directory.GetFiles(JobStore.AudioDirectory).Length!=filesBeforeBatch)throw new Exception("Failed batch left queued jobs or copied audio");
+}finally{
+ AudioConvert.TestProbe=null;
+ using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER fail_batch";cmd.ExecuteNonQuery();
+}
+Console.WriteLine("Batch import: second insert failure rolls back all queued rows and removes copied audio OK");
+
+var originalData=JobStore.DataDirectory;var originalAudio=JobStore.AudioDirectory;
+try{
+ JobStore.DataDirectory=Path.Combine(folder,"revoked");JobStore.AudioDirectory=Path.Combine(JobStore.DataDirectory,"Audio");Directory.CreateDirectory(JobStore.DataDirectory);
+ var revokedVault=new Connections(Path.Combine(JobStore.DataDirectory,"connections.dat"));var guarded=new JobStore();var sends=0;
+ Connections.TestClientFactory=_=>new System.Net.Http.HttpClient(new FixtureHandler(_=>{sends++;throw new Exception("Revoked connection sent data");}));
+ foreach(var mode in new[]{"approval","verification","enabled","endpoint","auth","provider"}){
+  var revoked=mode switch{"approval"=>dialog with{approved=false},"verification"=>dialog with{verified=false},"endpoint"=>dialog with{endpoint="http://127.0.0.1:9999/v1"},"auth"=>dialog with{auth="oauth"},"provider"=>dialog with{provider="compatible"},_=>dialog with{enabled=false}};revokedVault.Write(new(){audio,revoked});
+  guarded.Save(ready with{id="revoked-"+mode,state="queued",transcript="[00:00] Оператор: test",analysis="",transfer="downloaded"});await guarded.Run(revokedVault);
+  var held=guarded.Get("revoked-"+mode);if(held.state!="error"||!(held.error.Contains("отозвано")||held.error.Contains("изменилась")))throw new Exception("Revoked job was not held: "+mode);
+ }
+ if(sends!=0)throw new Exception("Revocation did not prevent network transmission");
+ revokedVault.Write(new(){dialog});
+ Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(_=>JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=JsonSerializer.Serialize(new{topic="synthetic",summary="synthetic",reason="",conflict=false,outcome="Недостаточно данных",checks=Array.Empty<object>()})}}}})));
+ guarded.Save(ready with{id="reuse-without-stt",state="queued",transcript="[00:00] Оператор: test",analysis="",transfer="downloaded"});await guarded.Run(revokedVault);
+ if(guarded.Get("reuse-without-stt").state!="ready")throw new Exception("Saved transcript required deleted STT connection");
+ Console.WriteLine("Reanalysis reuses saved transcript after STT connection removal OK");
+ Console.WriteLine("Queue: revoked approval, verification and enabled flags block new requests OK");
+}finally{JobStore.DataDirectory=originalData;JobStore.AudioDirectory=originalAudio;Connections.TestClientFactory=null;}
+
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO jobs(id,payload) VALUES('unselected-corrupt','{\"id\":\"unselected-corrupt\",\"audio\":42}')";cmd.ExecuteNonQuery();}
+try{if(store.ReportRows(new[]{"page-a"}).Count!=1)throw new Exception("Selected export lost call");}
+finally{using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DELETE FROM jobs WHERE id='unselected-corrupt'";cmd.ExecuteNonQuery();}
+Console.WriteLine("Selected export: unrelated unreadable job is never deserialized OK");
+
+var newRulesFile=Path.Combine(folder,"new-rules.txt");File.WriteAllText(newRulesFile,"Новая версия мягкого регламента.");var newRules=new RegulationStore().Import(newRulesFile,"Новый регламент","utf-8","2026-11-01","2026-11-30");
+var beforeReanalysis=store.Get("page-a");var historyBeforeReanalysis=store.ReportRows(new[]{"page-a"}).Single().versionId;
+store.Reanalyze("page-a",dialog.id,vault,newRules.id);
+var reanalysisSnapshot=store.Get("page-a");
+if(reanalysisSnapshot.regulationId!=newRules.id||reanalysisSnapshot.regulationFrom!="2026-11-01"||reanalysisSnapshot.regulationUntil!="2026-11-30"||reanalysisSnapshot.transcript!=beforeReanalysis.transcript||reanalysisSnapshot.state!="queued")throw new Exception("New regulation reanalysis snapshot incorrect");
+if(store.ReportRows(new[]{"page-a"}).Single().versionId!=historyBeforeReanalysis)throw new Exception("New regulation rewrote completed history");
+Console.WriteLine("Reanalysis: new dated regulation snapshot, transcript reuse and completed history preservation OK");
+
+var validationZip=Path.Combine(folder,"validation.zip");
+void MakeArchive(params string[] names){if(File.Exists(validationZip))File.Delete(validationZip);using var zip=System.IO.Compression.ZipFile.Open(validationZip,System.IO.Compression.ZipArchiveMode.Create);foreach(var name in names){var entry=zip.CreateEntry(name);using var stream=entry.Open();stream.WriteByte(1);}}
+MakeArchive("skyinsight.db","Audio/good.wav");using(var zip=System.IO.Compression.ZipFile.OpenRead(validationZip)){if(JobStore.ValidateArchive(zip,100*1024*1024)!=2)throw new Exception("Archive size miscounted");try{JobStore.ValidateArchive(zip,1);throw new Exception("Insufficient space accepted");}catch(InvalidOperationException){}}
+foreach(var invalid in new[]{new[]{"skyinsight.db","Audio/../bad.wav"},new[]{"skyinsight.db","Audio/same.wav","Audio/SAME.wav"},new[]{"Audio/missing-db.wav"}}){MakeArchive(invalid);using var zip=System.IO.Compression.ZipFile.OpenRead(validationZip);try{JobStore.ValidateArchive(zip,long.MaxValue);throw new Exception("Unsafe archive accepted");}catch(InvalidOperationException){}}
+Console.WriteLine("Restore archive: available space, uncompressed size, duplicate names, traversal and missing database checked before extraction OK");
+
+var incomingFiles=Path.Combine(folder,"restore-incoming");var currentFiles=Path.Combine(folder,"restore-current");Directory.CreateDirectory(incomingFiles);Directory.CreateDirectory(currentFiles);
+File.WriteAllText(Path.Combine(currentFiles,"same.wav"),"original");File.WriteAllText(Path.Combine(incomingFiles,"same.wav"),"different");
+try{JobStore.CopyRestoredFiles(incomingFiles,currentFiles);throw new Exception("Restore collision overwrote current audio");}catch(InvalidOperationException){}
+if(File.ReadAllText(Path.Combine(currentFiles,"same.wav"))!="original")throw new Exception("Restore failure damaged original");
+File.WriteAllText(Path.Combine(incomingFiles,"same.wav"),"original");File.WriteAllText(Path.Combine(incomingFiles,"new.wav"),"new audio");JobStore.CopyRestoredFiles(incomingFiles,currentFiles);
+if(File.ReadAllText(Path.Combine(currentFiles,"new.wav"))!="new audio")throw new Exception("Missing restored file not copied");
+Console.WriteLine("Restore files: collisions stop before database replacement; identical files retained and missing files copied OK");
+var failedSource=Path.Combine(folder,"restore-failure-source");var failedDestination=Path.Combine(folder,"restore-failure-destination");Directory.CreateDirectory(failedSource);Directory.CreateDirectory(failedDestination);
+File.WriteAllText(Path.Combine(failedSource,"first.wav"),"first");File.WriteAllText(Path.Combine(failedSource,"second.wav"),"second");
+File.WriteAllText(Path.Combine(failedDestination,"retained.wav"),"retained original");
+var orderedFiles=Directory.GetFiles(failedSource);
+using(var locked=new FileStream(orderedFiles[^1],FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+ try{JobStore.CopyRestoredFiles(failedSource,failedDestination);throw new Exception("Locked restore source accepted");}catch(IOException){}
+}
+if(Directory.GetFiles(failedDestination).Length!=1||File.ReadAllText(Path.Combine(failedDestination,"retained.wav"))!="retained original")throw new Exception("Failed restore copy left new files or damaged retained files");
+JobStore.CopyRestoredFiles(failedSource,failedDestination);
+if(Directory.GetFiles(failedDestination).Length!=3)throw new Exception("Restore retry did not recover copied files");
+Console.WriteLine("Restore copy: locked source rolls back newly copied files, preserves existing files and permits retry OK");
+
 class FixtureHandler(Func<HttpRequestMessage,string> reply):HttpMessageHandler{
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(reply(request),Encoding.UTF8,"application/json")});
 }

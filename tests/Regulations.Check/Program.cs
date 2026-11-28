@@ -13,8 +13,17 @@ var store=new RegulationStore();
 var text=Path.Combine(root,"rules.txt");
 File.WriteAllText(text,"Оператор должен представиться.",new UTF8Encoding(false));
 var first=store.Import(text,"Вводные фразы");
+RequireBlocks(first.text,first.blocks,"paragraph",1);
 var second=store.Import(text,"Вводные фразы");
 if(first.version!=1||second.version!=2||first.id==second.id||first.hash!=second.hash)throw new Exception("Immutable versioning failed");
+var originalFiles=Directory.GetFiles(RegulationStore.DirectoryPath).Length;
+using(var db=new SqliteConnection("Data Source="+Path.Combine(root,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM activity_log WHERE action='Импорт версии регламента' AND actor=$actor";cmd.Parameters.AddWithValue("$actor",Environment.UserName);if(Convert.ToInt32(cmd.ExecuteScalar())!=2)throw new Exception("Import audit missing");cmd.Parameters.Clear();cmd.CommandText="CREATE TRIGGER fail_regulation_audit BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END";cmd.ExecuteNonQuery();}
+try{
+ try{store.Import(text,"Rejected version");throw new Exception("Import audit failure ignored");}catch(SqliteException){}
+ try{store.Archive(first.id);throw new Exception("Archive audit failure ignored");}catch(SqliteException){}
+ if(store.List().Count!=2||store.List().Single(r=>r.id==first.id).archived||Directory.GetFiles(RegulationStore.DirectoryPath).Length!=originalFiles)throw new Exception("Audit failure retained regulation mutation or copied file");
+}finally{using var db=new SqliteConnection("Data Source="+Path.Combine(root,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER fail_regulation_audit";cmd.ExecuteNonQuery();}
+Console.WriteLine("Regulation audit: import/archive transactional; failed audit rolls back rows and copied file OK");
 store.Archive(first.id);
 if(!store.List().Single(r=>r.id==first.id).archived||store.List().Single(r=>r.id==second.id).archived)throw new Exception("Archive affected wrong version");
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -62,7 +71,13 @@ var legacyRoot=Path.Combine(root,"legacy");Directory.CreateDirectory(legacyRoot)
 using(var db=new SqliteConnection("Data Source="+Path.Combine(legacyRoot,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TABLE regulations(id TEXT PRIMARY KEY,name TEXT NOT NULL,version INTEGER NOT NULL,created TEXT NOT NULL,file TEXT NOT NULL,hash TEXT NOT NULL,text TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0)";cmd.ExecuteNonQuery();}
 var legacyFile=Path.Combine(legacyRoot,"rules.txt");File.WriteAllText(legacyFile,"Текст после миграции.",new UTF8Encoding(false));
 var legacy=new RegulationStore().Import(legacyFile,"После старой таблицы");
-if(legacy.blocks!="[]")throw new Exception("Legacy table did not gain an empty block list");
+RequireBlocks(legacy.text,legacy.blocks,"paragraph",1);
+var datedFile=Path.Combine(legacyRoot,"dated.txt");File.WriteAllText(datedFile,"Дата действия.");var dated=new RegulationStore().Import(datedFile,"Датированный","utf-8","2026-01-01","2026-11-28");
+RegulationStore.ValidateCallDate(dated,"2026-11-28T23:59:00+03:00");
+foreach(var date in new[]{"","2025-12-31","2026-11-29"}){try{RegulationStore.ValidateCallDate(dated,date);throw new Exception("Out-of-period or unknown call date accepted");}catch(InvalidOperationException){}}
+if(new RegulationStore().List().Single(r=>r.id==dated.id).effectiveUntil!="2026-11-28")throw new Exception("Effective date not persisted");
+try{new RegulationStore().Import(datedFile,"Invalid dates","utf-8","2026-12-01","2026-01-01");throw new Exception("Inverted effective dates accepted");}catch(InvalidOperationException){}
+Console.WriteLine("Regulation effective dates: persistence, inclusive boundary, unknown/outside and inverted period guards OK");
 var emptyPdf=new UglyToad.PdfPig.Writer.PdfDocumentBuilder();emptyPdf.AddPage(UglyToad.PdfPig.Content.PageSize.A4);File.WriteAllBytes(pdfFile,emptyPdf.Build());
 try{store.Import(pdfFile,"Без текста");throw new Exception("Empty PDF activated");}catch(InvalidOperationException){}
 Console.WriteLine("PDF text layer and textless PDF rejection OK");

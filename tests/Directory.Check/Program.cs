@@ -12,6 +12,14 @@ store.SaveCenter(center,"Новое название","Москва, Лесна�
 store.SaveOperator(member,center,"Иванов Иван Петрович");
 var reload=new DirectoryStore();
 if(reload.Centers().Single().name!="Новое название"||reload.Operators().Single().name!="Иванов Иван Петрович")throw new Exception("Persistence failed");
+using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(JobStore.DataDirectory,"skyinsight.db"))){db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT count(*) FROM activity_log WHERE actor=$actor AND detail IN ($center,$member)";cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.Parameters.AddWithValue("$center",center);cmd.Parameters.AddWithValue("$member",member);if(Convert.ToInt32(cmd.ExecuteScalar())!=4)throw new Exception("Directory saves missing audit");cmd.Parameters.Clear();cmd.CommandText="CREATE TRIGGER fail_directory_audit BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END";cmd.ExecuteNonQuery();}
+try{
+ foreach(Action edit in new Action[]{()=>store.SaveCenter(center,"Rejected","Rejected"),()=>store.SaveOperator(member,center,"Rejected"),()=>store.Archive(center,true)}){
+  try{edit();throw new Exception("Directory audit failure ignored");}catch(Microsoft.Data.Sqlite.SqliteException){}
+ }
+ if(store.Centers().Single().name!="Новое название"||store.Operators().Single().name!="Иванов Иван Петрович"||store.Centers().Single().archived||store.Operators().Single().archived)throw new Exception("Directory mutation survived audit failure");
+}finally{using var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(JobStore.DataDirectory,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER fail_directory_audit";cmd.ExecuteNonQuery();}
+Console.WriteLine("Directory audit: identifiers and actor persisted; center/operator edits and cascade archive rollback on audit failure OK");
 store.Archive(center,true);
 if(!store.Centers().Single().archived||!store.Operators().Single().archived)throw new Exception("Cascade archive failed");
 try{store.SaveOperator("",center,"Test");throw new Exception("Archived center accepted");}catch(InvalidOperationException){}

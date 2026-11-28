@@ -2,7 +2,7 @@
 ; Installing совпадает с DeploymentGuard.InstallingMutex и отпускается до запуска программы.
 ; Setup только не даёт запустить второй установщик.
 
-#define AppVersion "0.2.8"
+#define AppVersion "0.2.9"
 #define PublishDir "..\release\publish"
 #define WebViewInstaller "prerequisites\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 

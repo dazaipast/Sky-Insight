@@ -27,15 +27,15 @@ public sealed class DirectoryStore
     public string SaveCenter(string id,string name,string address){
         if(string.IsNullOrWhiteSpace(name)||string.IsNullOrWhiteSpace(address)||name.Length>120||address.Length>240)throw new InvalidOperationException("Укажите название до 120 символов и адрес до 240 символов.");
         if(string.IsNullOrEmpty(id))id=Guid.NewGuid().ToString();
-        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO centers(id,name,address) VALUES($id,$name,$address) ON CONFLICT(id) DO UPDATE SET name=$name,address=$address";
-        cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$name",name.Trim());cmd.Parameters.AddWithValue("$address",address.Trim());cmd.ExecuteNonQuery();return id;
+        using var db=Open();using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="INSERT INTO centers(id,name,address) VALUES($id,$name,$address) ON CONFLICT(id) DO UPDATE SET name=$name,address=$address";
+        cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$name",name.Trim());cmd.Parameters.AddWithValue("$address",address.Trim());cmd.ExecuteNonQuery();AppendAudit(db,tx,"Сохранение колл-центра",id);tx.Commit();return id;
     }
     public string SaveOperator(string id,string centerId,string name){
         if(string.IsNullOrWhiteSpace(name)||name.Length>180)throw new InvalidOperationException("Укажите ФИО до 180 символов.");
         if(!Centers().Exists(c=>c.id==centerId&&!c.archived))throw new InvalidOperationException("Выберите действующий колл-центр.");
         if(string.IsNullOrEmpty(id))id=Guid.NewGuid().ToString();
-        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO operators(id,centerId,name) VALUES($id,$center,$name) ON CONFLICT(id) DO UPDATE SET centerId=$center,name=$name";
-        cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$center",centerId);cmd.Parameters.AddWithValue("$name",name.Trim());cmd.ExecuteNonQuery();return id;
+        using var db=Open();using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="INSERT INTO operators(id,centerId,name) VALUES($id,$center,$name) ON CONFLICT(id) DO UPDATE SET centerId=$center,name=$name";
+        cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$center",centerId);cmd.Parameters.AddWithValue("$name",name.Trim());cmd.ExecuteNonQuery();AppendAudit(db,tx,"Сохранение оператора",id);tx.Commit();return id;
     }
 
     public int ImportLegacy(JsonElement values){
@@ -55,13 +55,17 @@ public sealed class DirectoryStore
             }
             count++;
         }
-        tx.Commit();return count;
+        AppendAudit(db,tx,"Перенос справочника",count.ToString());tx.Commit();return count;
     }
     public void Archive(string id,bool center,bool archived=true){
         if(!center&&!archived){var member=Operators().Find(o=>o.id==id)??throw new InvalidOperationException("Оператор не найден.");if(!Centers().Exists(c=>c.id==member.centerId&&!c.archived))throw new InvalidOperationException("Сначала восстановите колл-центр.");}
         using var db=Open();using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$archived",archived?1:0);
-        cmd.CommandText=center?"UPDATE centers SET archived=$archived WHERE id=$id":"UPDATE operators SET archived=$archived WHERE id=$id";cmd.ExecuteNonQuery();
+        cmd.CommandText=center?"UPDATE centers SET archived=$archived WHERE id=$id":"UPDATE operators SET archived=$archived WHERE id=$id";if(cmd.ExecuteNonQuery()!=1)throw new InvalidOperationException("Запись справочника не найдена.");
         if(center&&archived){cmd.CommandText="UPDATE operators SET archived=1 WHERE centerId=$id";cmd.ExecuteNonQuery();}
-        tx.Commit();
+        AppendAudit(db,tx,(archived?"Архивирование ":"Восстановление ")+(center?"колл-центра":"оператора"),id);tx.Commit();
+    }
+    private static void AppendAudit(SqliteConnection db,SqliteTransaction tx,string action,string detail){
+        using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY,created TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,jobId TEXT,detail TEXT)";cmd.ExecuteNonQuery();
+        cmd.CommandText="INSERT INTO activity_log(created,actor,action,detail) VALUES($created,$actor,$action,$detail)";cmd.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.Parameters.AddWithValue("$action",action);cmd.Parameters.AddWithValue("$detail",detail);cmd.ExecuteNonQuery();
     }
 }

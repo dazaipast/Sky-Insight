@@ -28,7 +28,7 @@ public partial class MainWindow : Window
         menu.Items.Add("Открыть Sky Insight", null, (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); });
         menu.Items.Add("Выход", null, async (_, _) => {
             menu.Enabled=false;
-            try{exportCancellation?.Cancel();if(exportTask!=null){try{await exportTask;}catch(OperationCanceledException){}}await jobs.ShutdownAsync();exitRequested=true;Close();}
+            try{if(maintenanceTask!=null){try{await maintenanceTask;}catch{}}exportCancellation?.Cancel();if(exportTask!=null){try{await exportTask;}catch(OperationCanceledException){}}await jobs.ShutdownAsync();exitRequested=true;Close();}
             finally{menu.Enabled=true;}
         });
         trayIcon.ContextMenuStrip = menu;
@@ -45,17 +45,21 @@ public partial class MainWindow : Window
     {
         try
         {
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyInsight", "WebView2");
+            var profile = Path.Combine(JobStore.DataDirectory,"WebView2");
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
             await Browser.EnsureCoreWebView2Async(environment);
             Browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "skyinsight.example", Path.Combine(AppContext.BaseDirectory, "Web"),
                 CoreWebView2HostResourceAccessKind.DenyCors);
             Browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            Browser.CoreWebView2.NavigationStarting += (_,args)=>{args.Cancel=!AccessPolicy.IsAppDocument(args.Uri);};
+            Browser.CoreWebView2.FrameNavigationStarting += (_,args)=>{args.Cancel=true;};
+            Browser.CoreWebView2.PermissionRequested += (_,args)=>{args.State=CoreWebView2PermissionState.Deny;};
             Browser.CoreWebView2.WebMessageReceived += HandleMessage;
             Directory.CreateDirectory(JobStore.AudioDirectory);
             Browser.CoreWebView2.SetVirtualHostNameToFolderMapping("audio.skyinsight.example", JobStore.AudioDirectory, CoreWebView2HostResourceAccessKind.Allow);
             jobs.Recover();
+            await System.Threading.Tasks.Task.Run(()=>retention.CleanFiles());
             jobs.Changed += () => Dispatcher.InvokeAsync(() => Browser.CoreWebView2.PostWebMessageAsJson("{\"event\":\"jobs.changed\"}"));
             Browser.CoreWebView2.NewWindowRequested += (_, args) => { args.Handled = true; };
             Browser.Source = new Uri("https://skyinsight.example/index.html");
@@ -67,15 +71,20 @@ public partial class MainWindow : Window
             exitRequested=true;Close();
         }
     }
-    private readonly CredentialStore credentials = new();
-    private readonly Connections connections = new();
+    private readonly CredentialStore credentials = new(Path.Combine(JobStore.DataDirectory,"credentials.dat"));
+    private readonly Connections connections = new(Path.Combine(JobStore.DataDirectory,"connections.dat"));
     private readonly JobStore jobs = new();
+    private readonly RetentionStore retention=new();
+    private RetentionPreview? retentionPreview;
+    private string retentionToken="";
+    private bool maintenance;
+    private System.Threading.Tasks.Task<int>? maintenanceTask;
     private readonly RegulationStore regulations = new();
     private readonly DirectoryStore directory = new();
     private static readonly HttpClient api = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
     private async void HandleMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var source) || source.Host != "skyinsight.example") return;
+        if (!AccessPolicy.IsAppDocument(e.Source)) return;
         string? id = null;
         try
         {
@@ -83,6 +92,30 @@ public partial class MainWindow : Window
             var root = message.RootElement;
             id = root.GetProperty("id").GetString();
             var action = root.GetProperty("action").GetString();
+            if(action=="app.testExit"&&App.TestProfile){if(maintenanceTask!=null)await maintenanceTask;await jobs.ShutdownAsync();exitRequested=true;Reply(id,new{ok=true});Close();return;}
+            AccessPolicy.Demand(action??"");
+            if(action=="access.current"){Reply(id,AccessPolicy.Current());return;}
+            if(maintenance)throw new InvalidOperationException("Выполняется очистка данных. Дождитесь завершения.");
+            if(action=="retention.read"){Reply(id,retention.Read());return;}
+            if(action=="retention.save"){
+                int? days=root.GetProperty("days").ValueKind==JsonValueKind.Null?null:root.GetProperty("days").GetInt32();
+                int? backupDays=root.TryGetProperty("backupDays",out var backupValue)&&backupValue.ValueKind!=JsonValueKind.Null?backupValue.GetInt32():null;int? auditDays=root.TryGetProperty("auditDays",out var auditValue)&&auditValue.ValueKind!=JsonValueKind.Null?auditValue.GetInt32():null;
+                retentionPreview=null;var policy=retention.Save(days,root.GetProperty("reason").GetString()??"",backupDays,auditDays);Reply(id,new{message="Политика сохранена. Удаление выполняется отдельно после просмотра.",policy});return;
+            }
+            if(action=="retention.preview"){
+                retentionPreview=await System.Threading.Tasks.Task.Run(()=>retention.Preview(DateTimeOffset.Now));retentionToken=Guid.NewGuid().ToString();Reply(id,new{preview=retentionPreview,token=retentionToken});return;
+            }
+            if(action=="retention.delete"){
+                if(jobs.IsBusy||exportCancellation!=null)throw new InvalidOperationException("Завершите обработку и экспорт перед очисткой.");
+                if(retentionPreview==null||retentionToken!=root.GetProperty("token").GetString())throw new InvalidOperationException("Повторите предварительный просмотр.");
+                var plan=retentionPreview;
+                if(MessageBox.Show($"Удалить звонков: {plan.calls.Count} (включая расшифровки, результаты, историю и аудио), резервных копий: {plan.storage?.backups.Count??0}, строк журналов: {plan.storage?.audit.Count??0}? Внешние выгрузки вне папки данных приложения не удаляются.","Очистка по сроку хранения",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){Reply(id,new{cancelled=true});return;}
+                maintenance=true;
+                try{maintenanceTask=System.Threading.Tasks.Task.Run(()=>retention.Delete(plan));var count=await maintenanceTask;var pending=retention.CleanFiles();retentionPreview=null;Reply(id,new{message=$"Удалено звонков: {count}, строк журналов: {plan.storage?.audit.Count??0}. Копий направлено на удаление: {plan.storage?.backups.Count??0}. Файлов ожидают очистки: {pending}."});}
+                finally{maintenance=false;maintenanceTask=null;}
+                return;
+            }
+
             if(action=="directory.importLegacy"){var count=directory.ImportLegacy(root.GetProperty("centers"));Reply(id,new{message="Перенесено колл-центров: "+count});return;}
             if(action=="directory.list"){Reply(id,directory.List());return;}
             if(action=="directory.center"){
@@ -94,6 +127,9 @@ public partial class MainWindow : Window
                 Reply(id,new{message="Оператор сохранён.",operatorId=saved});return;
             }
             if(action=="directory.archive"){directory.Archive(root.GetProperty("entityId").GetString()!,root.GetProperty("center").GetBoolean(),!root.TryGetProperty("archived",out var archived)||archived.GetBoolean());Reply(id,new{message="Состояние справочника обновлено; история звонков сохранена."});return;}
+            if(action=="references.list"){Reply(id,new ReferenceStore().List());return;}
+            if(action=="references.add"){var fact=new ReferenceStore().Add(root.GetProperty("key").GetString()??"",root.GetProperty("value").GetString()??"",root.GetProperty("unit").GetString()??"",root.GetProperty("source").GetString()??"",root.GetProperty("effectiveFrom").GetString()??"",root.GetProperty("effectiveUntil").GetString()??"");Reply(id,new{message="Новая версия справочного значения сохранена.",fact});return;}
+            if(action=="references.archive"){new ReferenceStore().Archive(root.GetProperty("factId").GetString()!);Reply(id,new{message="Версия архивирована; снимки в истории сохранены."});return;}
             if(action=="regulations.list"){Reply(id,regulations.List());return;}
             if(action=="regulations.archive"){regulations.Archive(root.GetProperty("regulationId").GetString()!);Reply(id,new{message="Регламент архивирован. Старые результаты сохранены."});return;}
             if(action=="regulations.import"){
@@ -102,9 +138,11 @@ public partial class MainWindow : Window
                 var file=picker.FileName;
                 var name=root.GetProperty("name").GetString()??"";
                 var encoding=root.GetProperty("encoding").GetString()??"utf-8";
-                var imported=await System.Threading.Tasks.Task.Run(()=>regulations.Import(file,name,encoding));
+                var from=root.TryGetProperty("effectiveFrom",out var start)?start.GetString()??"":"";var until=root.TryGetProperty("effectiveUntil",out var end)?end.GetString()??"":"";
+                var imported=await System.Threading.Tasks.Task.Run(()=>regulations.Import(file,name,encoding,from,until));
                 Reply(id,new{message="Регламент импортирован и доступен для анализа.",regulation=imported});return;
             }
+            if(action=="jobs.coverage"){jobs.ConfirmCoverage(root.GetProperty("jobId").GetString()!,root.GetProperty("complete").GetBoolean(),root.GetProperty("transcriptComplete").GetBoolean(),root.GetProperty("reason").GetString()!);Reply(id,new{message="Проверка сохранена. Запустите повторный анализ."});return;}
             if(action=="jobs.duration"){jobs.SetDuration(root.GetProperty("jobId").GetString()!,root.GetProperty("duration").GetDouble());Reply(id,new{ok=true});return;}
             if(action=="jobs.cancel"){jobs.Cancel(root.GetProperty("jobId").GetString()!);Reply(id,new{message="Остановка запрошена. Удалённая операция может продолжиться."});return;}
             if(action=="jobs.versions"){Reply(id,jobs.Versions(root.GetProperty("jobId").GetString()!));return;}
@@ -117,7 +155,7 @@ public partial class MainWindow : Window
             if(action=="jobs.activity"){Reply(id,jobs.Activity());return;}
             if(action=="jobs.correctCheck"){jobs.CorrectCheck(root.GetProperty("jobId").GetString()!,root.GetProperty("checkId").GetString()!,root.GetProperty("completeness").GetString()!,root.GetProperty("correctness").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Ручная оценка требования сохранена."});return;}
             if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}
-            if(action=="jobs.reanalyze"){jobs.Reanalyze(root.GetProperty("jobId").GetString()!,root.GetProperty("dialogId").GetString()!,connections);Reply(id,new{message="Новый анализ поставлен в очередь. Расшифровка будет использована повторно."});return;}
+            if(action=="jobs.reanalyze"){jobs.Reanalyze(root.GetProperty("jobId").GetString()!,root.GetProperty("dialogId").GetString()!,connections,root.TryGetProperty("regulationId",out var ruleId)?ruleId.GetString()??"":"");Reply(id,new{message="Новый анализ поставлен в очередь. Расшифровка будет использована повторно."});return;}
             if(action=="jobs.list"){ Reply(id,jobs.List());return;}
             if(action=="jobs.page"){var raw=root.GetRawText();Reply(id,await System.Threading.Tasks.Task.Run(()=>{using var copy=JsonDocument.Parse(raw);return jobs.Page(copy.RootElement);}));return;}
             if(action=="jobs.get"){var jobId=root.GetProperty("jobId").GetString();Reply(id,await System.Threading.Tasks.Task.Run(()=>jobs.Get(jobId)));return;}
