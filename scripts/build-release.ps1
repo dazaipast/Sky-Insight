@@ -31,6 +31,9 @@ try {
  if(Test-Path -LiteralPath $publish){throw 'release/publish already exists; use a fresh staging checkout to avoid mixing builds'}
  & $DotNet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o $publish
  if($LASTEXITCODE -ne 0){throw 'Publish failed'}
+ & $DotNet publish src/SkyInsight.Setup/SkyInsight.Setup.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o release/setup-ui
+ if($LASTEXITCODE -ne 0){throw 'Setup UI publish failed'}
+
  Copy-Item -Path (Join-Path $FfmpegDirectory 'bin/*') -Destination $publish
  $notices=Join-Path $publish 'ThirdParty/FFmpeg';New-Item -ItemType Directory -Force $notices | Out-Null
  Copy-Item -LiteralPath $license -Destination (Join-Path $notices 'LICENSE.txt')

@@ -1,4 +1,5 @@
 using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -14,6 +15,7 @@ namespace SkyInsight;
 public partial class MainWindow : Window
 {
     private System.Windows.Forms.NotifyIcon? trayIcon;
+    private TrayFlyout? trayFlyout;
     private bool exitRequested;
     private bool trayExplained;
     private CancellationTokenSource? exportCancellation;
@@ -24,21 +26,41 @@ public partial class MainWindow : Window
         InitializeComponent();
         using var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/SkyInsight.ico")).Stream;
         trayIcon = new System.Windows.Forms.NotifyIcon { Icon = new System.Drawing.Icon(iconStream), Text = "Sky Insight", Visible = true };
-        var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("Открыть Sky Insight", null, (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); });
-        menu.Items.Add("Выход", null, async (_, _) => {
-            menu.Enabled=false;
-            try{if(maintenanceTask!=null){try{await maintenanceTask;}catch{}}exportCancellation?.Cancel();if(exportTask!=null){try{await exportTask;}catch(OperationCanceledException){}}await jobs.ShutdownAsync();exitRequested=true;Close();}
-            finally{menu.Enabled=true;}
-        });
-        trayIcon.ContextMenuStrip = menu;
-        trayIcon.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        trayFlyout = new TrayFlyout(ShowMain, ExitFromTray, () => jobs.ActiveCount());
+        jobs.Changed += () => Dispatcher.BeginInvoke(() => { if (trayFlyout.IsVisible) trayFlyout.Refresh(); });
+        trayIcon.MouseUp += (_, args) => { if (args.Button != System.Windows.Forms.MouseButtons.Right) return; var explain = !trayExplained; trayExplained = true; trayFlyout.Present(System.Windows.Forms.Cursor.Position, explain); };
+        trayIcon.DoubleClick += (_, _) => ShowMain();
         Closing += (_, args) => { if(!exitRequested){ args.Cancel=true;Hide();
-            if(!trayExplained){trayExplained=true;trayIcon?.ShowBalloonTip(3000,"Sky Insight","Приложение продолжает работу в трее. Для завершения выберите «Выход».",System.Windows.Forms.ToolTipIcon.Info);}
+            if(!trayExplained){trayExplained=true;var area=System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea??System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;trayFlyout.Present(new System.Drawing.Point(area.Right-12,area.Bottom-12),true);}
         } };
-        Closed += (_, _) => { trayIcon?.Dispose(); };
+        Closed += (_, _) => { trayIcon?.Dispose(); trayFlyout?.Close(); };
 
         Loaded += InitializeBrowser;
+    }
+
+    private void ShowMain()
+    {
+        trayFlyout?.Hide();
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private async Task ExitFromTray()
+    {
+        try
+        {
+            if (maintenanceTask != null) { try { await maintenanceTask; } catch { } }
+            exportCancellation?.Cancel();
+            if (exportTask != null) { try { await exportTask; } catch (OperationCanceledException) { } }
+            await jobs.ShutdownAsync();
+            exitRequested = true;
+            Close();
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(error.Message, "Sky Insight", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async void InitializeBrowser(object sender, RoutedEventArgs e)

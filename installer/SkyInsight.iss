@@ -31,6 +31,7 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 ShowLanguageDialog=no
+LicenseFile=agreement.txt
 AppMutex=Local\SkyInsight.Running
 SetupMutex=Local\SkyInsight.Setup
 AllowNoIcons=no
@@ -39,9 +40,14 @@ AllowNoIcons=no
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Messages]
+WizardLicense=Пользовательское соглашение
+LicenseLabel3=Ознакомьтесь с пользовательским соглашением. Для продолжения установки необходимо принять его условия.
+LicenseAccepted=Я &принимаю условия соглашения
+LicenseNotAccepted=Я &не принимаю условия соглашения
 SetupAppRunningError=Sky Insight сейчас работает.%n%nЗакройте его через «Выход» в трее, затем нажмите «ОК». «Отмена» прервёт установку.
 
 [Files]
+Source: "..\release\setup-ui\SkyInsight.SetupUi.exe"; Flags: dontcopy
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#WebViewInstaller}"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
@@ -60,6 +66,8 @@ function CreateMutex(lpMutexAttributes: Cardinal; bInitialOwner: Boolean; lpName
   external 'CreateMutexW@kernel32.dll stdcall';
 function CloseHandle(hObject: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function GetCurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
 
 procedure HoldInstalling;
 begin
@@ -77,9 +85,25 @@ begin
 end;
 
 function InitializeSetup: Boolean;
+var
+  Code: Integer;
+  Dir, Source, Dest, Args: String;
 begin
   HoldInstalling;
-  Result := True;
+  if WizardSilent or (ExpandConstant('{param:SKIPUI|0}') = '1') then begin
+    Result := True;
+    Exit;
+  end;
+  ExtractTemporaryFile('SkyInsight.SetupUi.exe');
+  Dir := ExpandConstant('{%TEMP}\SkyInsight-SetupUi');
+  ForceDirectories(Dir);
+  Source := ExpandConstant('{tmp}\SkyInsight.SetupUi.exe');
+  Dest := Dir + '\SkyInsight.SetupUi.exe';
+  CopyFile(Source, Dest, False);
+  Args := '/parent=' + IntToStr(GetCurrentProcessId()) + ' /setup="' + ExpandConstant('{srcexe}') + '"';
+  if not Exec(Dest, Args, Dir, SW_SHOWNORMAL, ewNoWait, Code) then
+    MsgBox('Не удалось открыть окно установки.', mbError, MB_OK);
+  Result := False;
 end;
 
 procedure DeinitializeSetup;
