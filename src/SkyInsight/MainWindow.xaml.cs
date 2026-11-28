@@ -1,0 +1,197 @@
+using System.Threading;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Linq;
+using System;
+using System.IO;
+using System.Windows;
+using Microsoft.Web.WebView2.Core;
+
+namespace SkyInsight;
+
+public partial class MainWindow : Window
+{
+    private System.Windows.Forms.NotifyIcon? trayIcon;
+    private bool exitRequested;
+    private bool trayExplained;
+    private CancellationTokenSource? exportCancellation;
+    private System.Threading.Tasks.Task<object>? exportTask;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        using var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/SkyInsight.ico")).Stream;
+        trayIcon = new System.Windows.Forms.NotifyIcon { Icon = new System.Drawing.Icon(iconStream), Text = "Sky Insight", Visible = true };
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("Открыть Sky Insight", null, (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); });
+        menu.Items.Add("Выход", null, async (_, _) => {
+            menu.Enabled=false;
+            try{exportCancellation?.Cancel();if(exportTask!=null){try{await exportTask;}catch(OperationCanceledException){}}await jobs.ShutdownAsync();exitRequested=true;Close();}
+            finally{menu.Enabled=true;}
+        });
+        trayIcon.ContextMenuStrip = menu;
+        trayIcon.DoubleClick += (_, _) => { Show(); WindowState = WindowState.Normal; Activate(); };
+        Closing += (_, args) => { if(!exitRequested){ args.Cancel=true;Hide();
+            if(!trayExplained){trayExplained=true;trayIcon?.ShowBalloonTip(3000,"Sky Insight","Приложение продолжает работу в трее. Для завершения выберите «Выход».",System.Windows.Forms.ToolTipIcon.Info);}
+        } };
+        Closed += (_, _) => { trayIcon?.Dispose(); };
+
+        Loaded += InitializeBrowser;
+    }
+
+    private async void InitializeBrowser(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyInsight", "WebView2");
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            await Browser.EnsureCoreWebView2Async(environment);
+            Browser.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "skyinsight.example", Path.Combine(AppContext.BaseDirectory, "Web"),
+                CoreWebView2HostResourceAccessKind.DenyCors);
+            Browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            Browser.CoreWebView2.WebMessageReceived += HandleMessage;
+            Directory.CreateDirectory(JobStore.AudioDirectory);
+            Browser.CoreWebView2.SetVirtualHostNameToFolderMapping("audio.skyinsight.example", JobStore.AudioDirectory, CoreWebView2HostResourceAccessKind.Allow);
+            jobs.Recover();
+            jobs.Changed += () => Dispatcher.InvokeAsync(() => Browser.CoreWebView2.PostWebMessageAsJson("{\"event\":\"jobs.changed\"}"));
+            Browser.CoreWebView2.NewWindowRequested += (_, args) => { args.Handled = true; };
+            Browser.Source = new Uri("https://skyinsight.example/index.html");
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show("Не удалось открыть интерфейс. Нужен Microsoft Edge WebView2 Runtime.\n" + error.Message,
+                "Sky Insight", MessageBoxButton.OK, MessageBoxImage.Error);
+            exitRequested=true;Close();
+        }
+    }
+    private readonly CredentialStore credentials = new();
+    private readonly Connections connections = new();
+    private readonly JobStore jobs = new();
+    private readonly RegulationStore regulations = new();
+    private readonly DirectoryStore directory = new();
+    private static readonly HttpClient api = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+    private async void HandleMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var source) || source.Host != "skyinsight.example") return;
+        string? id = null;
+        try
+        {
+            using var message = JsonDocument.Parse(e.WebMessageAsJson);
+            var root = message.RootElement;
+            id = root.GetProperty("id").GetString();
+            var action = root.GetProperty("action").GetString();
+            if(action=="directory.importLegacy"){var count=directory.ImportLegacy(root.GetProperty("centers"));Reply(id,new{message="Перенесено колл-центров: "+count});return;}
+            if(action=="directory.list"){Reply(id,directory.List());return;}
+            if(action=="directory.center"){
+                var saved=directory.SaveCenter(root.GetProperty("centerId").GetString()??"",root.GetProperty("name").GetString()??"",root.GetProperty("address").GetString()??"");
+                Reply(id,new{message="Колл-центр сохранён.",centerId=saved});return;
+            }
+            if(action=="directory.operator"){
+                var saved=directory.SaveOperator(root.GetProperty("operatorId").GetString()??"",root.GetProperty("centerId").GetString()??"",root.GetProperty("name").GetString()??"");
+                Reply(id,new{message="Оператор сохранён.",operatorId=saved});return;
+            }
+            if(action=="directory.archive"){directory.Archive(root.GetProperty("entityId").GetString()!,root.GetProperty("center").GetBoolean(),!root.TryGetProperty("archived",out var archived)||archived.GetBoolean());Reply(id,new{message="Состояние справочника обновлено; история звонков сохранена."});return;}
+            if(action=="regulations.list"){Reply(id,regulations.List());return;}
+            if(action=="regulations.archive"){regulations.Archive(root.GetProperty("regulationId").GetString()!);Reply(id,new{message="Регламент архивирован. Старые результаты сохранены."});return;}
+            if(action=="regulations.import"){
+                var picker=new Microsoft.Win32.OpenFileDialog{Filter="Регламенты|*.txt;*.docx;*.pdf"};
+                if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
+                var file=picker.FileName;
+                var name=root.GetProperty("name").GetString()??"";
+                var encoding=root.GetProperty("encoding").GetString()??"utf-8";
+                var imported=await System.Threading.Tasks.Task.Run(()=>regulations.Import(file,name,encoding));
+                Reply(id,new{message="Регламент импортирован и доступен для анализа.",regulation=imported});return;
+            }
+            if(action=="jobs.duration"){jobs.SetDuration(root.GetProperty("jobId").GetString()!,root.GetProperty("duration").GetDouble());Reply(id,new{ok=true});return;}
+            if(action=="jobs.cancel"){jobs.Cancel(root.GetProperty("jobId").GetString()!);Reply(id,new{message="Остановка запрошена. Удалённая операция может продолжиться."});return;}
+            if(action=="jobs.versions"){Reply(id,jobs.Versions(root.GetProperty("jobId").GetString()!));return;}
+            if(action=="jobs.correct"){jobs.Correct(root.GetProperty("jobId").GetString()!,root.GetProperty("outcome").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Правка записана отдельно от оценки модели."});return;}
+            if(action=="jobs.correctCheck"){jobs.CorrectCheck(root.GetProperty("jobId").GetString()!,root.GetProperty("checkId").GetString()!,root.GetProperty("completeness").GetString()!,root.GetProperty("correctness").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Ручная оценка требования сохранена."});return;}
+            if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}
+            if(action=="jobs.reanalyze"){jobs.Reanalyze(root.GetProperty("jobId").GetString()!,root.GetProperty("dialogId").GetString()!,connections);Reply(id,new{message="Новый анализ поставлен в очередь. Расшифровка будет использована повторно."});return;}
+            if(action=="jobs.list"){ Reply(id,jobs.List());return;}
+            if(action=="jobs.submit"){Reply(id,jobs.Submit(root,connections));return;}
+            if(action=="jobs.retry"){jobs.Retry(root.GetProperty("jobId").GetString()!,connections);Reply(id,new{message="Повтор поставлен в очередь."});return;}
+            if(action=="jobs.exportCancel"){exportCancellation?.Cancel();Reply(id,new{message="Отмена экспорта запрошена."});return;}
+            if(action=="jobs.xlsx"){
+                if(exportCancellation!=null)throw new InvalidOperationException("Дождитесь текущего экспорта.");
+                using var cancellation=new CancellationTokenSource();exportCancellation=cancellation;
+                try{
+                    var ids=root.TryGetProperty("jobIds",out var values)?JsonSerializer.Deserialize<string[]>(values.GetRawText()):null;
+                    var versions=root.TryGetProperty("versions",out var choices)?JsonSerializer.Deserialize<Dictionary<string,string>>(choices.GetRawText()):null;
+                    exportTask=jobs.ExportXlsx(ids,versions,cancellation.Token);Reply(id,await exportTask);
+                }finally{exportCancellation=null;exportTask=null;}
+                return;
+            }
+            if(action=="jobs.pdf"){
+                var picker=new Microsoft.Win32.SaveFileDialog{Filter="PDF|*.pdf",FileName="SkyInsight-call.pdf"};
+                if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
+                var success=await Browser.CoreWebView2.PrintToPdfAsync(picker.FileName);
+                Reply(id,new{message=success?"PDF сохранён.":"Не удалось создать PDF."});return;
+            }
+            if(action=="jobs.export"){Reply(id,jobs.Export());return;}
+            if(action=="jobs.restore"){if(exportCancellation!=null)throw new InvalidOperationException("Дождитесь завершения экспорта перед восстановлением.");Reply(id,jobs.Restore());return;}
+            if(action=="jobs.backups"){Reply(id,jobs.Backups());return;}
+            if(action=="jobs.backup"){Reply(id,jobs.Backup());return;}
+            if(action=="connections.delete" && jobs.List().Any(j=>j.audio.id==root.GetProperty("connectionId").GetString()||j.dialog.id==root.GetProperty("connectionId").GetString()))throw new InvalidOperationException("Подключение используется в истории. Отключите его вместо удаления.");
+            if (action?.StartsWith("connections.") == true) { Reply(id, await connections.Handle(action, root)); return; }
+            var items = credentials.Read();
+            if (action == "status") { Reply(id, new { services = items.Select(pair => new { service = pair.Key, folder = pair.Value.Folder, configured = true }) }); return; }
+            var service = root.GetProperty("service").GetString()!;
+            if (service != "speechkit" && service != "studio") throw new InvalidOperationException("Неизвестный сервис.");
+            if (action == "delete") { items.Remove(service); credentials.Write(items); Reply(id, new { message = "Ключ удалён с этого компьютера." }); return; }
+            if (action == "save" || action == "import")
+            {
+                var folder = root.GetProperty("folder").GetString()?.Trim() ?? "";
+                string key;
+                if (action == "import")
+                {
+                    var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Ключ API|*.txt;*.json", CheckFileExists = true };
+                    if (picker.ShowDialog() != true) { Reply(id, new { cancelled = true }); return; }
+                    if (new FileInfo(picker.FileName).Length > 65536) throw new InvalidOperationException("Файл ключа должен быть меньше 64 КБ.");
+                    key = File.ReadAllText(picker.FileName).Trim();
+                    if (Path.GetExtension(picker.FileName).Equals(".json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using var data = JsonDocument.Parse(key);
+                        if (data.RootElement.TryGetProperty("private_key", out _)) throw new InvalidOperationException("Это авторизованный ключ. Нужен API-ключ, а не private_key.");
+                        key = data.RootElement.GetProperty("api_key").GetString() ?? "";
+                        if (data.RootElement.TryGetProperty("folder_id", out var importedFolder)) folder = importedFolder.GetString()?.Trim() ?? folder;
+                    }
+                }
+                else key = root.GetProperty("key").GetString()?.Trim() ?? "";
+                if (key.Length < 10 || key.Length > 4096 || key.Any(char.IsWhiteSpace)) throw new InvalidOperationException("Укажите секретную часть API-ключа без пробелов.");
+                if (string.IsNullOrWhiteSpace(folder)) throw new InvalidOperationException("Укажите ID каталога Yandex Cloud.");
+                items[service] = new Credential(key, folder);
+                credentials.Write(items);
+                Reply(id, new { message = "Ключ сохранён и защищён Windows.", folder });
+                return;
+            }
+            if (action == "check")
+            {
+                if (!items.TryGetValue(service, out var credential)) throw new InvalidOperationException("Сначала добавьте API-ключ.");
+                if (service == "speechkit") { Reply(id, new { message = "Ключ сохранён. Доступ к распознаванию проверяется при реальном запросе SpeechKit; аудио сейчас не отправлялось.", verified = false }); return; }
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://ai.api.cloud.yandex.net/v1/models");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Key);
+                request.Headers.Add("OpenAI-Project", credential.Folder);
+                using var response = await api.SendAsync(request);
+                if (!response.IsSuccessStatusCode)
+                    throw new InvalidOperationException((int)response.StatusCode switch { 401 => "Ключ отклонён. Проверьте секретную часть и срок действия.", 403 => "Недостаточно прав для просмотра моделей каталога.", 429 => "Лимит запросов. Повторите позже.", _ => "Сервис вернул ошибку " + (int)response.StatusCode + "." });
+                using var models = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var names = models.RootElement.GetProperty("data").EnumerateArray().Select(m => m.GetProperty("id").GetString()).ToArray();
+                Reply(id, new { message = "Доступ к каталогу моделей подтверждён. Моделей: " + names.Length, verified = true, models = names });
+                return;
+            }
+            throw new InvalidOperationException("Неизвестная операция.");
+        }
+        catch (Exception error)
+        {
+            var safe = error is OperationCanceledException ? "Операция отменена. Итоговый файл не опубликован." : error is InvalidOperationException ? error.Message : error is HttpRequestException ? "Не удалось соединиться с сервисом. Проверьте адрес, сертификат и интернет." : error is System.Threading.Tasks.TaskCanceledException ? "Время ожидания истекло." : "Не удалось выполнить операцию. Проверьте формат файла или доступ к защищённому хранилищу.";
+            Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, error = safe }));
+        }
+    }
+    private void Reply(string? id, object result) => Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { id, result }));
+
+}

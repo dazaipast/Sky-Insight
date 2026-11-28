@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+dist/
+release/
+handoff/*.zip
+handoff/*.zip.sha256
+tools/
+installer/prerequisites/*.exe
+*.user
+*.suo

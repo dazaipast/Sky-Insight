@@ -1,0 +1,66 @@
+
+const {chromium}=require('C:/Users/zonti/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
+const path=require('path');
+(async()=>{
+ const browser=await chromium.launch({channel:'msedge',headless:true});
+ const page=await browser.newPage({viewport:{width:1440,height:1100}});
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(()=>{
+  const handlers=new Set();window.__requests=[];
+  const analysis={schemaVersion:'2.0',summary:'Учебный результат',outcome:'Клиент ушёл',reason:'Договор у конкурента',conflict:true,outcomeEvidence:[{quote:'Я уже оформил договор у конкурента.',startSeconds:80,speaker:'клиент'}],coverage:{assessed:1,unverifiable:0,notApplicable:0,requiresReview:0},warnings:[],checks:[{id:'check-1',requirement:'Представиться',requirementType:'обязательное',regulationQuote:'Оператор должен представиться.',completeness:'выполнено полностью',correctness:'не проверено',evidence:[{quote:'Добрый день, меня зовут Анна.',startSeconds:12,speaker:'оператор'}]}]};
+  const job={id:'fixture',title:'Учебный звонок.wav',person:'Тестовый оператор',operatorId:'synthetic',centerName:'Учебный центр',created:new Date().toISOString(),file:'fixture.wav',state:'ready',transcript:'[00:12] Оператор: Добрый день, меня зовут Анна.'+String.fromCharCode(10)+'[01:20] Клиент: Я уже оформил договор у конкурента.',analysis:JSON.stringify(analysis),error:'',review:'',duration:120,regulation:'Оператор должен представиться.',regulationName:'Вводные фразы',regulationVersion:1,basis:'Синтетический тест',audio:{name:'Test STT',model:'fixture'},dialog:{name:'Test LLM',model:'fixture'}};
+  window.chrome=window.chrome||{};
+  window.chrome.webview={addEventListener:(name,fn)=>handlers.add(fn),removeEventListener:(name,fn)=>handlers.delete(fn),postMessage:message=>{window.__requests.push(message);
+   const result=message.action==='status'?{services:[]}:message.action==='connections.list'?[]:message.action==='jobs.list'?[job]:message.action==='directory.list'?{centers:[],operators:[]}:message.action==='regulations.list'?[]:message.action==='jobs.versions'?[]:{ok:true};
+   queueMicrotask(()=>handlers.forEach(fn=>fn({data:{id:message.id,result}})));
+  }};
+ });
+ const samples=16000*120,wave=Buffer.alloc(44+samples*2);
+ wave.write('RIFF');wave.writeUInt32LE(wave.length-8,4);wave.write('WAVEfmt ',8);wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);wave.writeUInt32LE(16000,24);wave.writeUInt32LE(32000,28);wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);wave.write('data',36);wave.writeUInt32LE(samples*2,40);
+ await page.route('https://audio.skyinsight.example/**',route=>{
+  const match=route.request().headers()['range']?.match(/bytes=([0-9]+)-([0-9]*)/);
+  if(match){const start=Number(match[1]),end=match[2]?Math.min(Number(match[2]),wave.length-1):wave.length-1;return route.fulfill({status:206,contentType:'audio/wav',headers:{'accept-ranges':'bytes','content-range':'bytes '+start+'-'+end+'/'+wave.length},body:wave.subarray(start,end+1)});}
+  return route.fulfill({status:200,contentType:'audio/wav',headers:{'accept-ranges':'bytes'},body:wave});
+ });
+ await page.goto('file:///'+path.resolve('design/modern/pinterest.html').split(path.sep).join('/'));
+ await page.locator('#startup').waitFor({state:'hidden',timeout:15000});
+ await page.locator('.call-table').getByRole('button',{name:'Подробнее'}).click();
+ await page.waitForTimeout(600);
+ const detail=page.locator('.native-call-detail'),text=await detail.innerText();
+ if(!text.includes('Полнота: выполнено полностью')||!text.includes('Корректность: не проверено')||!text.includes('Оценено: 1'))throw Error('Structured analysis missing');
+ await page.waitForFunction(()=>document.querySelector('.native-call-detail audio').readyState>0);
+ await detail.getByRole('button',{name:/0:12 · Добрый/}).click();
+ await page.waitForFunction(()=>Math.abs(document.querySelector('.native-call-detail audio').currentTime-12)<0.1,{},{timeout:5000});
+ await detail.getByRole('button',{name:'Исправить оценку',exact:true}).click();
+ const checkDialog=page.locator('dialog.connection-dialog');
+ await checkDialog.getByLabel('Полнота',{exact:true}).selectOption('выполнено частично');
+ await checkDialog.getByLabel('Основание решения и подтверждающие реплики',{exact:true}).fill('Проверен фрагмент 00:12.');
+ await page.screenshot({path:'dist/qa-check-review.png'});
+ await checkDialog.getByRole('button',{name:'Сохранить оценку',exact:true}).click();
+ await checkDialog.waitFor({state:'detached',timeout:3000});
+ const correction=await page.evaluate(()=>window.__requests.findLast(r=>r.action==='jobs.correctCheck'));
+ if(correction.checkId!=='check-1'||correction.completeness!=='выполнено частично'||!correction.reason)throw Error('Manual check request missing');
+ await page.screenshot({path:'dist/qa-structured-analysis.png'});
+ await detail.getByRole('button',{name:'Разметить участников',exact:true}).click();
+ const speakerDialog=page.locator('.speaker-editor');
+ await speakerDialog.getByLabel('Роль реплики 1',{exact:true}).selectOption('клиент');
+ await speakerDialog.locator('textarea[name=reason]').fill('Синтетическая проверка ручной разметки.');
+ await speakerDialog.getByRole('button',{name:'Сохранить новую версию',exact:true}).click();
+ await speakerDialog.waitFor({state:'detached',timeout:3000});
+ const markup=await page.evaluate(()=>window.__requests.findLast(r=>r.action==='jobs.markTranscript'));
+ if(markup.roles['0']!=='клиент'||!markup.reason)throw Error('Role marking request missing');
+ await detail.getByRole('button',{name:'← Все звонки'}).click();
+ await page.locator('.call-table input[type=checkbox]').check();
+ await page.evaluate(()=>show('reports'));await page.waitForTimeout(400);
+ await page.getByRole('button',{name:'Экспорт в Excel',exact:true}).click();
+ const exportDialog=page.locator('.report-export-dialog');
+ if(!await exportDialog.isVisible())throw Error('Export scope dialog missing');
+ if(await exportDialog.locator('select').inputValue()!=='selected')throw Error('Selected scope not defaulted');
+ if(!(await exportDialog.locator('.export-count').innerText()).includes('1'))throw Error('Export count missing');
+ await exportDialog.getByRole('button',{name:'Выбрать файл и экспортировать',exact:true}).click();
+ await exportDialog.waitFor({state:'detached',timeout:3000});
+ const exported=await page.evaluate(()=>window.__requests.findLast(r=>r.action==='jobs.xlsx'));
+ if(exported.jobIds.length!==1||exported.jobIds[0]!=='fixture')throw Error('Wrong export selection sent');
+ console.log('Structured analysis, evidence seek and selected Excel export scope OK; errors:',JSON.stringify(errors));
+ await browser.close();if(errors.length)process.exitCode=1;
+})();

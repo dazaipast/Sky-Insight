@@ -1,0 +1,11 @@
+{
+  "webView2": {
+    "file": "MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+    "url": "https://go.microsoft.com/fwlink/?linkid=2124701",
+    "sha256": "45769D66809A9652050F8A91AB5329881B65CC4123FE7C733841DEEFBEF91BF6",
+    "signer": "Microsoft Corporation",
+    "installerVersion": "1.3.319.41",
+    "retrieved": "2026-11-28",
+    "note": "Evergreen full x64 installer. URL changes over time; deliberately update hash after verifying a new official download."
+  }
+}

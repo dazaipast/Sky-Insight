@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sky Insight — список и разбор</title>
+<style>
+  :root { --bg:#FFFFFF; --ink:#142033; --mark:#334155; }
+  html[data-theme="dark"] { --bg:#101B2D; --ink:#F1F5F9; --mark:#5EEAD4; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { min-height:100vh; background:var(--bg); color:var(--ink); font-family:"Segoe UI",sans-serif; font-size:15px; display:flex; flex-direction:column; }
+  header { height:60px; display:flex; align-items:center; gap:16px; padding:0 20px; border-bottom:1px solid var(--mark); }
+  .brand { font-weight:600; letter-spacing:-0.04em; font-size:18px; }
+  .theme { margin-left:auto; display:flex; border:1px solid var(--mark); border-radius:8px; overflow:hidden; }
+  .theme button { background:transparent; color:var(--ink); border:0; font:inherit; font-size:13px; padding:7px 12px; cursor:pointer; }
+  .theme button[aria-pressed="true"] { background:var(--mark); color:var(--bg); }
+  .split { flex:1; display:grid; grid-template-columns:340px 1fr; min-height:0; }
+  .list { border-right:1px solid var(--mark); padding:8px; }
+  .list button { display:block; width:100%; text-align:left; background:transparent; color:inherit; border:0; border-radius:10px; font:inherit; padding:12px 14px; cursor:pointer; }
+  .list button[aria-current="true"] { background:var(--ink); color:var(--bg); }
+  html[data-theme="dark"] .list button[aria-current="true"] { background:var(--mark); color:#101B2D; }
+  .list time { display:block; font-size:13px; font-variant-numeric:tabular-nums; }
+  .list b { font-weight:600; }
+  .work { padding:28px 36px 40px; }
+  .kicker { color:var(--mark); font-size:13px; }
+  h1 { margin:6px 0 18px; font-size:28px; font-weight:600; letter-spacing:-0.04em; }
+  .track { height:4px; background:var(--mark); border-radius:999px; margin:8px 0 22px; position:relative; }
+  .track i { position:absolute; left:0; top:-4px; width:10px; height:12px; border-radius:999px; background:var(--ink); }
+  html[data-theme="dark"] .track i { background:var(--mark); }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:32px; }
+  h2 { margin:0 0 8px; font-size:16px; font-weight:600; }
+  .line { padding:10px 0; border-top:1px solid var(--mark); }
+  .line span { display:block; color:var(--mark); font-size:13px; }
+  .pill { display:inline-block; margin-top:8px; border-radius:999px; background:var(--ink); color:var(--bg); font-size:13px; padding:4px 10px; }
+  html[data-theme="dark"] .pill { background:var(--mark); color:#101B2D; }
+  @media (max-width:900px) { .split, .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Sky Insight</div>
+  <span>Звонки</span>
+  <div class="theme">
+    <button type="button" id="light" aria-pressed="true">Светлая</button>
+    <button type="button" id="dark" aria-pressed="false">Тёмная</button>
+  </div>
+</header>
+<div class="split">
+  <div class="list">
+    <button type="button" aria-current="true"><time>14:20 · 12:40</time><b>Соколова</b></button>
+    <button type="button"><time>13:05 · 08:15</time><b>Ибрагимова</b></button>
+    <button type="button"><time>11:40 · звук оборван</time><b>Петров</b></button>
+    <button type="button"><time>09:48 · 15:20</time><b>Волков</b></button>
+  </div>
+  <div class="work">
+    <div class="kicker">Учебная запись · 27 ноября</div>
+    <h1>Соколова</h1>
+    <div class="track" aria-hidden="true"><i></i></div>
+    <div class="cols">
+      <div>
+        <h2>Реплики</h2>
+        <div class="line"><span>00:12 · оператор</span>Добрый день, компания Север, меня зовут Анна.</div>
+        <div class="line"><span>04:02 · клиент</span>Я уже оставил заявку у них и переключаться не буду.</div>
+      </div>
+      <div>
+        <h2>Исход</h2>
+        <div class="line">Ушёл к конкуренту. Вводные фразы регламента эту причину не объясняют.</div>
+        <span class="pill">Конфликт</span>
+        <h2 style="margin-top:22px">Информирование</h2>
+        <div class="line">Представиться — выполнено</div>
+        <div class="line">Назвать тариф — частично</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const root = document.documentElement;
+  root.dataset.theme = "light";
+  function theme(name) {
+    root.dataset.theme = name;
+    document.getElementById("light").setAttribute("aria-pressed", name === "light");
+    document.getElementById("dark").setAttribute("aria-pressed", name === "dark");
+  }
+  document.getElementById("light").onclick = () => theme("light");
+  document.getElementById("dark").onclick = () => theme("dark");
+</script>
+</body>
+</html>

@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sky Insight</title>
+<style>
+  @font-face {
+    font-family: Manrope;
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url("fonts/manrope-cyrillic.woff2") format("woff2");
+    unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+  }
+  @font-face {
+    font-family: Manrope;
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url("fonts/manrope-cyrillic-ext.woff2") format("woff2");
+    unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+  }
+  @font-face {
+    font-family: Manrope;
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url("fonts/manrope-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+  @font-face {
+    font-family: Manrope;
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url("fonts/manrope-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+  :root {
+    --desk: #334155;
+    --rail: #142033;
+    --rail-ink: #FFFFFF;
+    --panel: #FFFFFF;
+    --ink: #142033;
+    --line: #334155;
+    --quiet: #334155;
+    --mark: #334155;
+    --on-mark: #FFFFFF;
+    --pick: rgba(20, 32, 51, 0.5);
+    --on-pick: #142033;
+  }
+  html[data-theme="dark"] {
+    --desk: #3A3B3E;
+    --rail: #232427;
+    --panel: #27282B;
+    --ink: #FFFFFF;
+    --line: rgba(255, 255, 255, 0.5);
+    --quiet: rgba(255, 255, 255, 0.5);
+    --mark: #5EEAD4;
+    --on-mark: #202124;
+    --pick: rgba(255, 255, 255, 0.5);
+    --on-pick: #202124;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    min-height: 100vh;
+    background: var(--desk);
+    color: var(--ink);
+    font-family: Manrope, sans-serif;
+    font-size: 14px;
+    padding: 18px;
+  }
+  ::selection { background: #334155; color: #FFFFFF; }
+  html[data-theme="dark"] ::selection { background: #5EEAD4; color: #101B2D; }
+  * { scrollbar-color: #334155 transparent; }
+  html[data-theme="dark"] * { scrollbar-color: rgba(255, 255, 255, 0.5) transparent; }
+  button, input, select { font-family: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .shell { height: calc(100vh - 36px); display: flex; gap: 14px; min-height: 640px; }
+  .rail {
+    width: 68px;
+    flex: none;
+    background: var(--rail);
+    color: var(--rail-ink);
+    border-radius: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 0 16px;
+    gap: 8px;
+  }
+  .logo {
+    width: 48px;
+    height: 54px;
+    margin-bottom: 6px;
+    display: grid;
+    place-items: center;
+    color: #FFFFFF;
+    pointer-events: auto;
+  }
+  html[data-theme="dark"] .logo { color: #5EEAD4; }
+  .rail button {
+    width: 40px; height: 40px;
+    border: 0; border-radius: 12px;
+    background: transparent; color: var(--rail-ink);
+    display: grid; place-items: center;
+    cursor: pointer; padding: 0;
+  }
+  .rail button:hover,
+  .rail button[aria-current="page"] {
+    background: rgba(255, 255, 255, 0.5);
+    color: #101B2D;
+  }
+  .rail .spacer { flex: 1; }
+  .rail svg, .ico { display: block; flex: none; }
+  .side, .main {
+    background: var(--panel);
+    border-radius: 22px;
+    min-height: 0;
+  }
+  .side { width: 300px; flex: none; display: flex; flex-direction: column; padding: 18px 14px 14px; }
+  .who { padding: 4px 8px 12px; flex: none; }
+  .who b { display: block; font-size: 15px; font-weight: 600; letter-spacing: -0.03em; }
+  .who span { color: var(--quiet); font-size: 12px; }
+  .side-pane { flex: 1; min-height: 0; overflow: auto; }
+  .label { margin: 14px 8px 6px; font-size: 12px; color: var(--quiet); }
+  .dates { display: flex; gap: 14px; margin: 14px 8px 6px; }
+  .dates button {
+    border: 0; background: transparent; color: var(--quiet);
+    font: inherit; font-size: 12px; padding: 0; cursor: pointer;
+  }
+  .dates button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+  .search, .item, .sub, .upload, .solid, select, .play {
+    font: inherit;
+  }
+  .search {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+    color: var(--quiet);
+    margin-bottom: 8px;
+    display: flex; align-items: center; gap: 8px;
+    background: transparent;
+  }
+  .search input {
+    width: 100%;
+    border: 0; padding: 0; margin: 0;
+    background: transparent; color: var(--ink);
+    font: inherit; outline: none;
+  }
+  .search input::placeholder { color: var(--quiet); }
+  .item, .sub {
+    width: 100%; text-align: left;
+    background: transparent; color: inherit;
+    border: 1px solid transparent; border-radius: 10px;
+    cursor: pointer;
+    padding: 8px 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .item:hover, .sub:hover { border-color: var(--line); }
+  div.item, div.item:hover { cursor: default; border-color: transparent; }
+  .item[aria-pressed="true"], .item[aria-current="true"], .sub[aria-current="true"] {
+    background: var(--pick);
+    color: var(--on-pick);
+    border-color: transparent;
+  }
+  .name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .count { color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .item[aria-pressed="true"] .count, .sub[aria-current="true"] .count { color: inherit; }
+  .upload, .solid {
+    background: var(--ink);
+    color: var(--panel);
+    border: 0;
+    border-radius: 10px;
+    font-weight: 600;
+    padding: 8px 12px;
+    cursor: pointer;
+  }
+  html[data-theme="dark"] .upload,
+  html[data-theme="dark"] .solid { background: var(--mark); color: var(--on-mark); }
+  .upload { width: calc(100% - 16px); margin: 0 8px 4px; }
+  .hint { color: var(--quiet); font-size: 12px; margin: 8px; }
+  .theme { margin-top: auto; flex: none; display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .theme button { flex: 1; background: transparent; color: var(--ink); border: 0; font: inherit; font-size: 13px; padding: 8px 0; cursor: pointer; }
+  .theme button[aria-pressed="true"] { background: var(--pick); color: var(--on-pick); }
+  .main { flex: 1; padding: 28px 32px 36px; overflow: auto; }
+  h1 { margin: 0; font-size: 32px; font-weight: 600; letter-spacing: -0.04em; }
+  .meta { margin: 6px 0 0; color: var(--quiet); font-size: 13px; }
+  .player { display: flex; align-items: center; gap: 12px; margin: 18px 0 8px; }
+  .play {
+    width: 36px; height: 36px; flex: none;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    display: grid; place-items: center;
+    cursor: pointer; padding: 0;
+  }
+  .track { height: 3px; background: var(--line); border-radius: 999px; position: relative; flex: 1; }
+  .track i { position: absolute; left: 0; top: -4px; width: 11px; height: 11px; border-radius: 999px; background: var(--ink); }
+  html[data-theme="dark"] .track i { background: var(--mark); }
+  .clock { color: var(--quiet); font-variant-numeric: tabular-nums; min-width: 96px; text-align: right; }
+  .cols { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; margin-top: 18px; }
+  h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+  h2.space { margin-top: 22px; }
+  .line, button.line {
+    display: block; width: 100%;
+    padding: 10px 0;
+    border: 0; border-top: 1px solid var(--line); border-radius: 0;
+    background: transparent; color: inherit;
+    text-align: left; font: inherit;
+  }
+  button.line { cursor: pointer; }
+  .line span, button.line span {
+    display: flex; align-items: center; gap: 6px;
+    color: var(--quiet); font-size: 12px; margin-bottom: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .state { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center;
+    margin-top: 10px;
+    background: var(--ink); color: var(--panel);
+    border-radius: 999px; padding: 4px 10px; font-size: 13px;
+  }
+  html[data-theme="dark"] .pill { background: var(--mark); color: var(--on-mark); }
+  .pill.tight { margin: 0; }
+  .fix { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+  select {
+    flex: 1;
+    width: 100%;
+    max-width: 320px;
+    display: block;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .fix select { max-width: none; }
+  .note { color: var(--quiet); margin: 10px 0 0; }
+  .banner { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 22px; }
+  .banner p, .lead { margin: 0; max-width: 62ch; }
+  .banner .solid, #empty .solid { margin-top: 14px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 18px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: middle; }
+  th { color: var(--quiet); font-size: 12px; font-weight: 600; }
+  .bar { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+  .bar .solid { margin-left: auto; }
+  @media (max-width: 960px) {
+    .shell { flex-direction: column; height: auto; }
+    .side { width: auto; }
+    .cols, .fix { grid-template-columns: 1fr; flex-direction: column; align-items: stretch; }
+  }
+
+  .period-presets { display:flex; gap:6px; margin:10px 8px 16px; }
+  .period-presets button { flex:1; background:transparent; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 4px; cursor:pointer; }
+  .period-presets button[aria-pressed="true"] { background:var(--mark); color:var(--on-mark); }
+  .date-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:0 8px 24px; }
+  .date-fields label { font-size:12px; color:var(--quiet); min-width:0; }
+  .date-fields input { display:block; width:100%; min-width:0; margin-top:6px; border:1px solid var(--line); background:transparent; color:var(--ink); border-radius:8px; padding:8px 4px; color-scheme:light; }
+  html[data-theme="dark"] .date-fields input { color-scheme:dark; }
+  .metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:24px; margin:30px 0 34px; }
+  .metric { border-left:2px solid var(--mark); padding-left:16px; }
+  .metric strong { display:block; font-size:36px; font-weight:600; letter-spacing:-.05em; margin:8px 0; }
+  .metric small { color:var(--quiet); }
+  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:30px 44px; }
+  .stat-block { border-top:1px solid var(--line); padding-top:20px; }
+  .chart-row { display:grid; grid-template-columns:minmax(130px,1fr) 1.3fr 30px; gap:14px; align-items:center; margin:16px 0; font-size:13px; }
+  .chart-track { height:9px; background:color-mix(in srgb,var(--ink) 10%,transparent); border-radius:4px; overflow:hidden; }
+  .chart-fill { height:100%; background:var(--mark); border-radius:4px; }
+  .chart-row.secondary .chart-fill { opacity:.48; }
+  .chart-row.outline .chart-fill { background:transparent; border:1px solid var(--quiet); }
+  .daily-chart { height:158px; display:flex; align-items:end; gap:8px; padding-top:12px; }
+  .day-column { flex:1; min-width:0; text-align:center; font-size:11px; color:var(--quiet); }
+  .day-bar { width:70%; margin:5px auto 8px; background:var(--mark); border-radius:4px 4px 0 0; min-height:1px; }
+  @media(max-width:1200px) { .metrics{grid-template-columns:1fr 1fr} .stats-grid{grid-template-columns:1fr} }
+
+  .rail #theme-toggle { width:44px; height:auto; padding:10px 0 0; display:flex; flex-direction:column; gap:7px; background:transparent; color:#FFFFFF; border-radius:14px; }
+  .rail #theme-toggle:hover { background:transparent; color:#FFFFFF; }
+  #theme-toggle:focus-visible { outline:2px solid #5EEAD4; outline-offset:4px; }
+  .theme-track { display:block; width:20px; height:36px; border:1px solid #8492A5; border-radius:20px; padding:3px; background:#334155; }
+  .theme-thumb { display:block; width:12px; height:12px; border-radius:50%; background:#FFFFFF; transform:translateY(0); transition:transform .25s ease,background .25s ease; }
+  .sun-rays { opacity:1; transform-origin:12px 12px; transform:scale(1); transition:transform .25s ease,opacity .25s ease; }
+  .sun-core { transition:fill .25s ease,stroke .25s ease; }
+  .theme-moon { opacity:.25; transform:translateY(0); transition:opacity .25s ease,transform .25s ease; }
+  html[data-theme="dark"] .theme-thumb { transform:translateY(16px); background:#5EEAD4; }
+  html[data-theme="dark"] .sun-rays { opacity:.45; transform:scale(.72); }
+  html[data-theme="dark"] .sun-core { fill:#3A3B3E; stroke:#75767B; }
+  html[data-theme="dark"] .theme-moon { opacity:1; transform:translateY(0); color:#5EEAD4; }
+  @media(prefers-reduced-motion:reduce) { .theme-thumb,.sun-rays,.sun-core,.theme-moon { transition:none; } }
+
+  /* Animate palette changes without affecting layout or the toggle motion. */
+  body, .rail, .side, .main, button, input, select, table, th, td,
+  .metric, .stat-block, .chart-track, .chart-fill, .day-bar, .pill,
+  .line, .search, .item, .sub, .hint, .meta, .count, .label, .logo,
+  h1, h2, p, span, strong, small, label {
+    transition: background-color .35s ease, color .35s ease,
+                border-color .35s ease, box-shadow .35s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body, body * { transition: none !important; }
+  }
+  html[data-theme="dark"] .theme-track { background:#3A3B3E; border-color:#808186; }
+  html[data-theme="dark"] .rail button:hover, html[data-theme="dark"] .rail button[aria-current="page"] { color:#202124; }
+
+  :root { --desk:#F4F5F6; --rail:#E5E7E9; --rail-ink:#27282B; }
+  html[data-theme="dark"] { --desk:#27282B; --rail:#202124; --rail-ink:#E6E7EA; }
+  body { padding:0; }
+  .shell { height:100vh; gap:0; min-height:640px; }
+  .side,.main { background:transparent; border-radius:0; }
+  .rail-hover { position:relative; display:flex; flex:none; margin:12px; }
+  .rail-hover::before { content:""; position:absolute; top:-12px; bottom:-12px; left:-12px; width:12px; }
+  .side { padding-top:28px; border-right:1px solid color-mix(in srgb,var(--ink) 10%,transparent); }
+  .rail {
+    width:68px; margin:0; border-radius:22px; align-items:stretch; padding:20px 10px 18px;
+    overflow:hidden;
+    transition:width .3s cubic-bezier(.2,.7,.2,1),background-color .35s ease,color .35s ease;
+  }
+  .rail-hover.menu-open .rail { width:184px; }
+  .rail .logo { align-self:center; }
+  .rail button[data-go] {
+    width:100%; height:42px; min-height:42px; display:flex; justify-content:flex-start;
+    gap:0; padding:0 14px; overflow:hidden; color:var(--rail-ink);
+    transition:background-color .2s ease,color .2s ease;
+  }
+  .rail button[data-go] svg { flex:none; width:20px; }
+  .nav-label {
+    display:block; flex:none; white-space:nowrap; max-width:0; opacity:0;
+    transform:translateX(-6px); margin-left:0;
+    transition:opacity .2s ease,transform .3s ease,max-width .3s ease,margin-left .3s ease;
+  }
+  .rail-hover.menu-open .nav-label {
+    max-width:120px; opacity:1; transform:translateX(0); margin-left:12px;
+  }
+  .rail button[data-go]:hover,.rail button[data-go][aria-current="page"] {
+    background:color-mix(in srgb,var(--rail-ink) 12%,transparent); color:var(--rail-ink);
+  }
+  html[data-theme="dark"] .rail button[data-go]:hover,
+  html[data-theme="dark"] .rail button[data-go][aria-current="page"] {
+    background:#35363A; color:#5EEAD4;
+  }
+  .rail #theme-toggle { align-self:flex-start; margin-left:2px; }
+  html[data-theme="light"] .rail #theme-toggle,
+  html[data-theme="light"] .rail #theme-toggle:hover { color:#27282B; }
+  html[data-theme="light"] .rail .logo { color:#27282B; }
+  .main section:not([hidden]) { animation:screen-enter .25s ease both; }
+  @keyframes screen-enter { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+  @media(max-width:960px) {
+    .rail-hover.menu-open .rail { width:152px; }
+    .side { width:240px; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .rail,.nav-label { transition:none; }
+    .main section:not([hidden]) { animation:none; }
+  }
+
+  .section-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:24px 0 28px; border-bottom:1px solid color-mix(in srgb,var(--ink) 18%,transparent); }
+  .section-tabs button { padding:12px 16px; background:transparent; border:0; border-bottom:2px solid transparent; color:var(--quiet); cursor:pointer; }
+  .section-tabs button[aria-selected="true"] { color:var(--ink); border-bottom-color:var(--mark); }
+  .section-tabs button:hover { color:var(--ink); background:color-mix(in srgb,var(--ink) 5%,transparent); }
+  .stats-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); }
+  .structured-list { margin:32px 0; }
+  .structured-row { display:grid; grid-template-columns:1fr 1fr 1.4fr; gap:24px; align-items:baseline; padding:22px 0; border-bottom:1px solid color-mix(in srgb,var(--ink) 18%,transparent); }
+  .structured-row h2,.structured-row p { margin:0; }
+  .rail { gap:5px; }
+  .rail button[data-go] { min-height:38px; height:38px; }
+  @media(max-width:960px) { .structured-row { grid-template-columns:1fr; gap:10px; } }
+
+  .model-settings { display:grid; grid-template-columns:minmax(260px,400px) minmax(300px,1fr); gap:clamp(32px,5vw,96px); margin-top:40px; align-items:start; }
+  .model-controls { display:flex; flex-direction:column; align-items:stretch; gap:12px; }
+  .model-controls label { font-weight:600; margin-top:12px; }
+  .model-controls select { width:100%; min-height:48px; padding:12px 16px; border-radius:12px; background:var(--desk); color:var(--ink); border:1px solid color-mix(in srgb,var(--ink) 28%,transparent); cursor:pointer; transition:border-color .2s,box-shadow .2s; }
+  .model-controls select:hover { border-color:var(--ink); }
+  .model-controls .note { line-height:1.6; margin:8px 0; }
+  .model-check { display:flex; justify-content:center; align-items:center; gap:10px; min-height:48px; padding:12px 20px; border-radius:12px; cursor:pointer; transition:transform .18s,filter .18s; }
+  .model-check:hover:not(:disabled) { transform:translateY(-2px); filter:brightness(1.08); }
+  .model-check:active:not(:disabled) { transform:translateY(0); }
+  .model-check:disabled { cursor:progress; opacity:.75; }
+  .catalog-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; }
+  .catalog-heading h2 { margin:0; }
+  .model-row { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:22px 0; border-bottom:1px solid color-mix(in srgb,var(--ink) 14%,transparent); }
+  .model-row small { display:block; margin-top:8px; opacity:.6; }
+  .access-state { font-size:12px; white-space:nowrap; padding:7px 10px; border-radius:8px; background:color-mix(in srgb,var(--ink) 7%,transparent); }
+  .access-state[data-access="yes"] { color:#15806c; background:#5eead433; }
+  .access-state[data-access="no"] { color:#d26a60; }
+  .check-spinner { display:none; width:16px; height:16px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; }
+  .checking .check-spinner { display:block; animation:model-spin .7s linear infinite; }
+  @keyframes model-spin { to { transform:rotate(360deg); } }
+  @media(max-width:1100px) { .model-settings { grid-template-columns:1fr; gap:24px; } }
+  @media(prefers-reduced-motion:reduce) { .model-check,.model-controls select { transition:none; } .checking .check-spinner { animation:none; } }
+
+
+  .model-picker { position:relative; }
+  .picker-trigger { width:100%; display:flex; align-items:center; gap:12px; min-height:52px; padding:12px 16px; border:1px solid color-mix(in srgb,var(--ink) 24%,transparent); border-radius:14px; background:var(--desk); color:var(--ink); cursor:pointer; text-align:left; font:inherit; transition:border-color .2s,box-shadow .2s; }
+  .picker-trigger:hover,.picker-trigger[aria-expanded="true"] { border-color:var(--ink); box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 6%,transparent); }
+  .picker-trigger:disabled { opacity:.5; cursor:default; }
+  .picker-trigger .picker-value { flex:1; }
+  .picker-chevron { transition:transform .22s; }
+  .picker-trigger[aria-expanded="true"] .picker-chevron { transform:rotate(180deg); }
+  .picker-options { position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:20; padding:6px; border:1px solid color-mix(in srgb,var(--ink) 18%,transparent); border-radius:14px; background:var(--desk); box-shadow:0 14px 32px #0002; max-height:260px; overflow:auto; animation:picker-open .2s ease both; }
+  .picker-option { width:100%; display:flex; align-items:center; gap:10px; border:0; border-radius:9px; background:transparent; color:var(--ink); padding:12px; cursor:pointer; font:inherit; text-align:left; }
+  .picker-option:hover,.picker-option:focus-visible,.picker-option[aria-selected="true"] { background:color-mix(in srgb,var(--ink) 9%,transparent); }
+  .picker-option[aria-selected="true"]::after { content:"✓"; margin-left:auto; }
+  .server-icon { display:grid; place-items:center; width:42px; height:42px; flex:none; border-radius:13px; background:color-mix(in srgb,var(--ink) 7%,transparent); color:var(--ink); }
+  .picker-trigger .server-icon { width:26px; height:26px; border-radius:7px; background:transparent; }
+  .server-info { display:flex; align-items:center; gap:16px; min-width:0; }
+  .access-state { display:inline-flex; align-items:center; gap:7px; color:#8a650f; background:#dba52b20; transition:background .25s,color .25s; }
+  .access-state::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; }
+  .access-state[data-access="checking"] { color:#3979ca; background:#3979ca18; }
+  .access-state[data-access="checking"]::before { width:10px; height:10px; background:transparent; border:2px solid currentColor; border-right-color:transparent; animation:model-spin .7s linear infinite; }
+  .access-state[data-access="no"],.access-state[data-access="error"] { color:#c24f48; background:#c24f4818; }
+  .access-state[data-access="yes"] { color:#147864; background:#25ac8520; }
+  html[data-theme="dark"] .access-state[data-access="yes"] { color:#5eead4; }
+  html[data-theme="dark"] .access-state { color:#e8bc62; }
+  html[data-theme="dark"] .access-state[data-access="checking"] { color:#8ebcff; }
+  html[data-theme="dark"] .access-state[data-access="error"],html[data-theme="dark"] .access-state[data-access="no"] { color:#ff9b93; }
+  .model-row.result-in .access-state { animation:status-result .35s ease both; }
+  .model-catalog[aria-busy="true"] .server-icon svg { animation:server-pulse 1.2s ease-in-out infinite; }
+  @keyframes picker-open { from { opacity:0; transform:translateY(-6px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+  @keyframes status-result { from { opacity:.25; transform:scale(.9); } to { opacity:1; transform:scale(1); } }
+  @keyframes server-pulse { 50% { opacity:.35; } }
+  @media(prefers-reduced-motion:reduce) { .picker-options,.model-row.result-in .access-state,.model-catalog[aria-busy="true"] .server-icon svg,.access-state[data-access="checking"]::before { animation:none; } .picker-trigger,.picker-chevron,.access-state { transition:none; } }
+
+ .sub {flex-wrap:wrap;height:auto!important}.sub .name {white-space:normal}.center-address {display:block;width:100%;padding-left:26px;font-size:11px;opacity:.65;text-align:left} #center-form, .member-form {display:flex;gap:12px;flex-wrap:wrap;margin:20px 0} #center-form label {display:grid;gap:6px} #centers article {padding:20px 0;border-bottom:1px solid var(--line)} #centers input,#center-form input {padding:10px;border:1px solid #aab2bd;border-radius:8px;background:transparent;color:inherit}
+ .model-settings.model-controls {display:block;max-width:none;width:100%}.server-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px}.server-columns h2 {margin:24px 0 20px}.server-columns table {width:100%;border-collapse:collapse;margin:24px 0}.server-columns th {text-align:left;font-size:12px;font-weight:500;opacity:.65;padding:12px 0}.server-columns td {padding:18px 0;border-bottom:1px solid var(--line)}.server-columns td:last-child {text-align:right}.server-columns .server-info {gap:10px}.yandex-mark {display:inline-grid;place-items:center;background:#fc3f1d;color:white;border-radius:50%;width:26px;height:26px;font:22px Arial;flex:none}dialog {color:var(--ink);background:var(--bg,#f4f5f6);border:1px solid #aab2bd;border-radius:20px;padding:28px;max-width:540px;width:calc(100% - 48px)}dialog::backdrop {background:#14203366}#server-form {display:grid;gap:14px}#server-form label {display:grid;gap:6px}#server-form input,#server-form select {padding:10px;border:1px solid #aab2bd;border-radius:8px;background:transparent;color:inherit}.form-actions {display:flex;justify-content:flex-end;gap:16px}.model-check {margin-top:16px}@media(max-width:1000px){.server-columns {grid-template-columns:1fr}}
+
+ /* Settings: aligned controls and native table layout. */
+ [data-screen="settings"] {max-width:1400px;margin-inline:auto}
+ .settings-heading {display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:28px;border-bottom:1px solid color-mix(in srgb,var(--ink) 13%,transparent)}
+ .settings-heading h1 {margin:0}.settings-heading .note {margin:8px 0 0;color:var(--muted)}
+ .add-server {display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;width:auto;padding:12px 18px;min-height:44px;border:1px solid color-mix(in srgb,var(--ink) 22%,transparent);border-radius:10px;background:transparent;color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+ .add-server:hover {background:color-mix(in srgb,var(--ink) 5%,transparent)}
+ .model-settings.model-controls {margin-top:28px}
+ .server-columns {gap:40px}.server-columns>section {min-width:0}
+ .server-columns h2 {font-size:18px;font-weight:650;margin:0 0 22px}
+ .server-columns label {display:block;font-size:12px;font-weight:500;margin:0 0 8px;color:var(--muted)}
+ .server-columns .picker-trigger {min-height:52px;padding:12px 14px;border-radius:10px}
+ .server-columns table {table-layout:fixed;margin:24px 0 0}
+ .server-columns thead {border-bottom:1px solid color-mix(in srgb,var(--ink) 15%,transparent)}
+ .server-columns th {padding:0 0 12px;opacity:.65;border:0}
+ .server-columns th:last-child {width:124px;text-align:right}
+ .server-columns tr.model-row {display:table-row;border:0;padding:0}
+ .server-columns .model-row td {display:table-cell;padding:20px 0;vertical-align:middle;border:0;border-bottom:1px solid color-mix(in srgb,var(--ink) 13%,transparent)}
+ .server-columns .model-row td:first-child {padding-right:12px}
+ .server-columns .server-info {gap:12px}.server-info strong {font-size:14px;font-weight:600}.server-info small {font-size:12px;line-height:1.5;margin-top:4px}
+ .yandex-mark {display:block;width:28px;height:28px;flex:none;background:transparent;border-radius:0;font:inherit}.yandex-mark .yandex-mark {width:100%;height:100%}
+ .server-icon:has(>.yandex-mark) {background:transparent}
+ .picker-option {display:flex;align-items:center;gap:10px}.picker-option>.yandex-mark {width:24px;height:24px}
+ #model-count {display:block;margin-top:24px;padding-top:20px;border-top:1px solid color-mix(in srgb,var(--ink) 13%,transparent);font-size:12px}
+ #ping {display:inline-flex;align-items:center;justify-content:center;min-height:44px;width:auto;padding:12px 20px;border-radius:10px;margin-top:14px}
+ #ping-note {font-size:12px;max-width:620px}
+ @media(max-width:1100px){.server-columns {grid-template-columns:1fr;gap:32px}.settings-heading {align-items:flex-start;flex-wrap:wrap}.settings-heading h1 {font-size:26px}}
+
+ .page-art {--page-art-accent:#537bea;--page-art-wash:color-mix(in srgb,#537bea 9%,transparent);width:98px;height:90px;margin-bottom:16px;color:var(--ink);flex:none}
+ .page-art svg {display:block;width:100%;height:100%}
+ .illustrated-heading {min-width:0}.illustrated-heading h1 {margin-top:0}
+ [data-screen]>.bar {align-items:flex-end}
+ .settings-heading {align-items:flex-end}
+ @media(max-width:700px){.page-art {width:78px;height:72px;margin-bottom:12px}}
+
+ #import-people details {margin:20px 0}#import-people summary {cursor:pointer;font-weight:600}#import-people p {font-size:12px;opacity:.6} .operator-add {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;font-size:12px}.operator-add button {flex:none;border:1px solid #abb4c2;border-radius:8px;padding:4px 10px;background:transparent;color:inherit;cursor:pointer}
+ #import-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:20px;margin:28px 0}.import-card {border:1px solid color-mix(in srgb,var(--ink) 20%,transparent);border-radius:16px;padding:22px;min-height:210px}.import-card.drag-over {border-color:#537bea;background:#537bea12}.import-card h2 {font-size:16px;margin:0 0 8px}.import-card .drop-button {width:100%;padding:24px 12px;margin-top:16px;border:1px dashed #97a7bd;border-radius:10px;background:transparent;color:inherit;cursor:pointer}.import-file {display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #97a7bd44;font-size:12px;overflow-wrap:anywhere}.import-file button {background:none;border:0;color:inherit;cursor:pointer}.queue-scroll {overflow:auto}.queue-table {width:100%;border-collapse:collapse;margin-top:20px}.queue-table th,.queue-table td {text-align:left;padding:16px 12px;border-bottom:1px solid #97a7bd44;font-size:13px}.queue-table th {opacity:.6;font-weight:500}.queue-table td:nth-child(2) {overflow-wrap:anywhere;max-width:300px}.batch-toolbar {display:flex;justify-content:space-between;align-items:center;margin-top:28px}#import-float {position:fixed;right:28px;bottom:28px;z-index:100;border:1px solid #537bea;border-radius:24px;padding:16px 24px;background:linear-gradient(90deg,#537bea var(--progress,0%),#23334d var(--progress,0%));color:white;font:inherit;font-weight:600;box-shadow:0 8px 30px #14203333;cursor:pointer;transition:background .4s}#import-float.busy {animation:import-glow 2s ease-in-out infinite}@keyframes import-glow {50% {box-shadow:0 4px 28px #537bea66}}#import-logs article {padding:18px 0;border-bottom:1px solid #97a7bd44}#import-logs small {display:block;opacity:.6;margin-top:6px}@media(prefers-reduced-motion:reduce){#import-float.busy {animation:none}}
+.settings-heading .model-check{margin-top:0;display:inline-flex;align-items:center;gap:8px;flex:none}.server-columns>section{display:flex;flex-direction:column;align-items:stretch}.server-columns .add-server{align-self:flex-start;margin:16px 0 0;min-height:40px;padding:10px 14px;line-height:20px}.server-columns .add-server svg{display:block;flex:none}.server-columns table{margin-bottom:auto}.server-columns th:last-child{text-align:right}
+ @property --selection-angle {syntax:'<angle>';initial-value:0deg;inherits:false}
+ .side-pane .item[aria-pressed="true"],.side-pane .item[aria-current="true"],.side-pane .sub[aria-current="true"] {position:relative;background:transparent;color:var(--ink);border-color:transparent;isolation:isolate}
+ .side-pane .item[aria-pressed="true"]::after,.side-pane .item[aria-current="true"]::after,.side-pane .sub[aria-current="true"]::after {content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--selection-angle),#537bea33,#537bea55,#537bea,#9eb9ff,#537bea55,#537bea33);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;animation:selection-orbit 3.5s linear infinite}
+ @keyframes selection-orbit {to {--selection-angle:360deg}}
+ @media(prefers-reduced-motion:reduce){.side-pane .item::after,.side-pane .sub::after {animation:none!important}}
+
+ .side-pane {--selection-low:#537bea33;--selection-mid:#537bea55;--selection-main:#537bea;--selection-bright:#9eb9ff}
+ html[data-theme="dark"] .side-pane {--selection-low:#67e8c333;--selection-mid:#67e8c355;--selection-main:#67e8c3;--selection-bright:#c0ffea}
+ .side-pane .item[aria-pressed="true"]::after,.side-pane .item[aria-current="true"]::after,.side-pane .sub[aria-current="true"]::after {background:conic-gradient(from var(--selection-angle),var(--selection-low),var(--selection-mid),var(--selection-main),var(--selection-bright),var(--selection-mid),var(--selection-low))}
+ .center-add-button {display:inline-flex;align-items:center;gap:8px;margin-top:24px;padding:12px 18px;min-height:44px;border:1px solid color-mix(in srgb,var(--ink) 22%,transparent);border-radius:10px;background:transparent;color:var(--ink);font:inherit;font-weight:600;cursor:pointer}.center-add-button:hover {background:color-mix(in srgb,var(--ink) 5%,transparent)}
+ #center-dialog {width:min(420px,calc(100vw - 48px));box-sizing:border-box;padding:26px;background:var(--desk);color:var(--ink);border-color:color-mix(in srgb,var(--ink) 18%,transparent)}
+ #center-dialog #center-form {display:flex;flex-direction:column;gap:18px;margin:0}
+ .center-dialog-heading {display:flex;align-items:center;justify-content:space-between;gap:16px}.center-dialog-heading h2 {font-size:21px;margin:0}
+ #close-center {border:0;background:transparent;color:inherit;font-size:24px;line-height:1;cursor:pointer;padding:4px 8px}
+ #center-form .note {font-size:12px;line-height:1.6;margin:0;opacity:.65}
+ #center-form label {font-size:13px;display:grid;gap:8px}#center-form input {box-sizing:border-box;width:100%;min-height:44px;padding:11px 12px;border-radius:9px}
+ #center-form input:focus-visible {outline:2px solid #537bea;outline-offset:2px}
+ .center-dialog-actions {display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
+ .center-dialog-actions button {width:auto;padding:11px 18px;border-radius:9px;cursor:pointer;font:inherit;font-size:13px}
+ #cancel-center {background:transparent;border:1px solid color-mix(in srgb,var(--ink) 20%,transparent);color:inherit}
+ html[data-theme="dark"] #center-form input:focus-visible {outline-color:#67e8c3}
+
+ [data-screen="settings"] {--server-accent:#537bea}
+ html[data-theme="dark"] [data-screen="settings"] {--server-accent:#67e8c3}
+ .server-columns .server-icon,.picker-trigger .server-icon,.picker-option .server-icon {display:inline-grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:9px;background:color-mix(in srgb,var(--server-accent) 10%,transparent);color:var(--ink)}
+ .server-glyph {display:block;width:23px;height:23px;color:var(--ink)}
+ .picker-option .server-icon {flex-basis:30px;width:30px;height:30px}
+
+ /* Native rounded background clipping keeps the animated border smooth. */
+ .side-pane .item[aria-pressed="true"],.side-pane .item[aria-current="true"],.side-pane .sub[aria-current="true"] {
+   border:1px solid transparent;border-radius:11px;
+   background:linear-gradient(var(--desk),var(--desk)) padding-box,conic-gradient(from var(--selection-angle),var(--selection-low),var(--selection-mid),var(--selection-main),var(--selection-bright),var(--selection-main),var(--selection-mid),var(--selection-low)) border-box;
+   animation:selection-orbit 4s linear infinite;
+ }
+ .side-pane .item[aria-pressed="true"]::after,.side-pane .item[aria-current="true"]::after,.side-pane .sub[aria-current="true"]::after {content:none}
+ @media(prefers-reduced-motion:reduce){.side-pane .item,.side-pane .sub {animation:none!important}}
+#import-draft{padding-bottom:100px}#start-import{position:fixed;right:32px;bottom:32px;z-index:20;min-width:240px;min-height:60px;padding:18px 28px;border-radius:14px;font-size:16px;font-weight:650;line-height:24px;box-shadow:0 8px 24px #00000018}@media(max-width:600px){#start-import{right:16px;bottom:16px;min-width:0;min-height:56px;padding:16px 24px}}
+
+.call-journal{width:100%}.call-table-scroll{overflow-x:auto}.call-table{width:100%;border-collapse:collapse;font-size:13px}.call-table th{text-align:left;padding:16px 12px;color:var(--muted);font-size:12px;font-weight:500;border-bottom:1px solid var(--line)}.call-table td{padding:22px 12px;border-bottom:1px solid var(--line);vertical-align:middle}.call-table td:first-child{min-width:180px;font-weight:600}.call-table td:last-child{text-align:right}.call-table button,.call-back{padding:10px 16px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}.call-table tbody tr:hover{background:color-mix(in srgb,var(--ink) 3%,transparent)}.call-back{margin-bottom:24px}.call-audio{width:100%;margin:20px 0}.call-facts{display:flex;flex-wrap:wrap;gap:24px;margin:20px 0;padding:18px 0;border-block:1px solid var(--line);font-size:13px}.call-facts span{display:grid;gap:5px}.call-facts small{color:var(--muted)}.call-journal .note{margin-bottom:24px}
+
+ .regulation-library {margin-top:40px;padding-top:28px;border-top:1px solid color-mix(in srgb,var(--ink) 16%,transparent);max-width:960px}.regulation-heading {display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}.regulation-heading h2 {font-size:21px;margin:0 0 8px}.regulation-heading .center-add-button {margin:0;flex:none}.regulation-library .note {font-size:12px;line-height:1.7;opacity:.7}.regulation-current {display:grid;gap:10px;max-width:460px;margin:24px 0;font-size:13px}.regulation-current select {padding:12px;border:1px solid #97a7bd;border-radius:10px;background:var(--desk);color:var(--ink)}.regulation-entry {display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 0;border-bottom:1px solid #97a7bd44}.regulation-entry small {display:block;margin-top:6px;opacity:.6}.regulation-entry button {background:transparent;color:inherit;border:1px solid #97a7bd77;border-radius:8px;padding:8px 12px;cursor:pointer}#regulation-text {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.7;max-height:360px;overflow:auto}#regulation-preview {margin-top:24px}#regulation-preview summary {cursor:pointer;font-size:13px}
+ .page-art{margin-left:-10px}.illustrated-heading{display:block}.bar:has(>.illustrated-heading){align-items:flex-end}.bar:has(>.illustrated-heading)>.pill{margin-bottom:6px}
+
+.storage-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:start}.storage-columns>div{min-width:0}.storage-columns .regulation-library{margin:0;padding:0;border:0;max-width:none}.regulation-library .illustrated-heading h2{font-size:30px;line-height:1.25;margin:0 0 12px;letter-spacing:-1px}.regulation-heading{align-items:flex-start}.regulation-heading>div{width:100%}.storage-columns #open-center,.regulation-heading .center-add-button{margin-top:24px}.regulation-library .note{line-height:1.7}@media(max-width:700px){.storage-columns{grid-template-columns:1fr;gap:40px}}
+.model-catalog>.add-server{display:inline-flex;margin:20px 0 0;min-height:44px;align-items:center;gap:8px}.model-catalog>.add-server svg{display:block;flex:none}
+.server-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px}.server-actions .add-server,.server-actions .model-check{margin:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px}.server-actions .add-server svg{flex:none}@media(max-width:480px){.server-actions{flex-wrap:wrap}}
+
+:root{--motion-fast:180ms;--motion-base:260ms;--motion-ease:cubic-bezier(.2,.7,.2,1)}
+.rail-hover{width:68px;align-self:stretch;display:block}
+.rail-hover::before{display:none}
+.rail{position:absolute;top:0;left:0;height:auto;min-height:0;width:68px;z-index:50;gap:8px;padding:12px 10px;box-shadow:0 8px 28px #1420330a;transition:width var(--motion-base) var(--motion-ease),background-color var(--motion-base) var(--motion-ease)}
+.rail-hover.menu-open .rail{width:200px;background:color-mix(in srgb,var(--desk) 78%,transparent);backdrop-filter:blur(22px) saturate(130%);-webkit-backdrop-filter:blur(22px) saturate(130%);border:1px solid color-mix(in srgb,var(--ink) 12%,transparent);box-shadow:0 16px 44px #14203324}
+.rail .logo{padding:0;margin:0;min-height:54px;width:44px;background:transparent;border:0;color:var(--rail-ink);cursor:pointer}
+.rail button[data-go]{display:none}
+.rail-hover.menu-open .rail button[data-go]{display:flex;animation:screen-enter var(--motion-base) var(--motion-ease) both}
+.rail .spacer{display:none}
+.rail #theme-toggle{position:fixed;bottom:28px;left:26px;margin:0;z-index:51}
+.nav-label,.picker-chevron,button,input,select{transition-duration:var(--motion-fast);transition-timing-function:var(--motion-ease)}
+.main section:not([hidden]),.picker-options,.model-row.result-in .access-state{animation-duration:var(--motion-base);animation-timing-function:var(--motion-ease)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#startup{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#27282B;pointer-events:all;animation:intro-background .85s 4.2s ease both}
+#startup img{width:min(620px,80vw);height:auto;animation:intro-logo-out .55s 3.85s ease both}
+@keyframes intro-logo-out{to{opacity:0;transform:scale(.97)}}
+@keyframes intro-background{to{opacity:0;visibility:hidden}}
+body>.shell{animation:interface-reveal .85s 4.2s ease both}
+@keyframes interface-reveal{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){#startup{display:none!important}body>.shell{animation:none}}
+#menu-toggle{pointer-events:auto;display:grid;place-items:center;width:40px;height:40px;min-height:40px;max-height:40px;padding:7px;margin:0;align-self:flex-start;border-radius:10px;flex:none;line-height:1}#menu-toggle svg{display:block;width:26px;height:26px;pointer-events:none}.rail{padding:8px;width:56px;border-radius:16px}.rail-hover{width:56px}.rail #theme-toggle{left:20px}
+</style>
+<link rel="stylesheet" href="assets/product.css">
+</head>
+<body>
+<div id="startup" aria-hidden="true"><img src="assets/intro-logo.svg" alt=""></div>
+<div class="shell">
+  <div class="rail-hover"><nav class="rail" aria-label="Разделы">
+    <button type="button" class="logo" id="menu-toggle" aria-label="Открыть меню" aria-expanded="false">
+      <svg width="44" height="50" viewBox="14 -8 94 114" aria-hidden="true">
+        <rect x="16" y="49" width="13" height="41" rx="6.5" fill="currentColor"/>
+        <rect x="41" y="31" width="13" height="72" rx="6.5" fill="currentColor"/>
+        <rect x="66" y="44" width="13" height="46" rx="6.5" fill="currentColor"/>
+        <rect x="89.5" y="25" width="13" height="71.5" rx="6.5" fill="currentColor"/>
+        <circle cx="96" cy="5" r="7" fill="none" stroke="currentColor" stroke-width="4.5"/>
+      </svg>
+    </button>
+    <button type="button" data-go="calls" aria-current="page" aria-label="Журнал">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.4h1.3l.9 2.2-1.2 1.1a7.6 7.6 0 0 0 3.9 3.9l1.1-1.2 2.2.9v1.3c0 .7-.6 1.3-1.3 1.4A9.2 9.2 0 0 1 4.8 4.7c.1-.7.7-1.3 1.4-1.3z"/></svg>
+    <span class="nav-label">Журнал</span></button>
+<button type="button" data-go="import" aria-label="Импорт"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM9 11h6M9 15h6"/></svg><span class="nav-label">Импорт</span></button>
+<button type="button" data-go="settings" aria-label="Сервера">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/></svg>
+    <span class="nav-label">Сервера</span></button>
+<button type="button" data-go="summary" aria-label="Аналитика">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 14.5V8.5M9 14.5V4M14.5 14.5V7"/></svg>
+    <span class="nav-label">Аналитика</span></button>
+<button type="button" data-go="storage" aria-label="Данные"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5c0-4 16-4 16 0v14c0 4-16 4-16 0zM4 5c0 4 16 4 16 0M4 12c0 4 16 4 16 0"/></svg><span class="nav-label">Данные</span></button>
+<button type="button" data-go="logs" aria-label="Логи"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 3h14v18H5zM8 7h8M8 12h8M8 17h5"/></svg><span class="nav-label">Логи</span></button><button type="button" data-go="history" aria-label="История бекапов"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-7M3 3v6h6M12 7v5l3 2"/></svg><span class="nav-label">История бекапов</span></button>
+    <div class="spacer"></div>
+
+
+  </nav>    <button type="button" id="theme-toggle" role="switch" aria-checked="true" aria-label="Тёмная тема" title="Переключить тему">
+      <svg class="theme-sun" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle class="sun-core" cx="12" cy="12" r="4"/><g class="sun-rays"><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></g></svg>
+      <span class="theme-track"><span class="theme-thumb"></span></span>
+      <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14A8.7 8.7 0 0 1 10 3.5 8.7 8.7 0 1 0 20.5 14Z"/></svg>
+    </button></div>
+
+  <aside class="side">
+    <div class="who"><b>Контроль качества</b><span>Учебный кабинет · один компьютер</span></div>
+
+    <div class="side-pane" data-side="calls">
+      <button class="upload" id="upload" type="button">Загрузить запись</button>
+      <div class="label">Статус записей</div>
+      <button class="item" type="button" data-bucket-btn="ready" aria-pressed="false">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.2 6.2 11.5 13 4.5"/></svg>Готово</span>
+        <span class="count">3</span>
+      </button>
+      <button class="item" type="button" data-bucket-btn="listen" aria-pressed="false">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 11V7M8 13V3M13 10V6"/></svg>Распознавание</span>
+        <span class="count">1</span>
+      </button>
+      <button class="item" type="button" data-bucket-btn="conflict" aria-pressed="false">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 14V2.5H12l-2 2.8 2 2.7H3.5"/></svg>Конфликт</span>
+        <span class="count">1</span>
+      </button>
+      <div class="dates" hidden><button id="date-now" aria-pressed="true"></button><button id="date-old" aria-pressed="false"></button></div>
+      <label class="search">
+        <svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2 14 14"/></svg>
+        <input id="q" type="search" placeholder="Поиск по оператору" aria-label="Поиск по оператору">
+      </label>
+      <button class="sub" type="button" data-open="sokolova" data-name="соколова анна сергеевна москва ул. лесная, 10" data-bucket="ready conflict" aria-current="true">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 14V2.5H12l-2 2.8 2 2.7H3.5"/></svg>Соколова Анна Сергеевна</span>
+        <span class="center-address">Москва, ул. Лесная, 10</span>
+      </button>
+      <button class="sub" type="button" data-open="ibragimova" data-name="ибрагимова ольга рустамовна москва ул. лесная, 10" data-bucket="ready">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 2.8h1.2l.8 2-1 1a6.6 6.6 0 0 0 3.4 3.4l1-1 2 .8v1.2c0 .6-.5 1.1-1.1 1.2A8 8 0 0 1 4.2 3.9c.1-.6.6-1.1 1.2-1.1z"/></svg>Ибрагимова Ольга Рустамовна</span>
+        <span class="center-address">Москва, ул. Лесная, 10</span>
+      </button>
+      <button class="sub" type="button" data-open="petrov" data-name="петров иван алексеевич москва ул. лесная, 10" data-bucket="gap">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 12V7M6 13V4M13.5 12V6"/></svg>Петров Иван Алексеевич</span>
+        <span class="center-address">Москва, ул. Лесная, 10</span>
+      </button>
+      <button class="sub" type="button" data-open="morozova" data-name="морозова елена андреевна москва ул. лесная, 10" data-bucket="listen">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 11V7M8 13V3M13 10V6"/></svg>Морозова Елена Андреевна</span>
+        <span class="center-address">Москва, ул. Лесная, 10</span>
+      </button>
+      <button class="sub" type="button" data-open="volkov" data-name="волков дмитрий олегович москва ул. лесная, 10" data-bucket="ready">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 2.8h1.2l.8 2-1 1a6.6 6.6 0 0 0 3.4 3.4l1-1 2 .8v1.2c0 .6-.5 1.1-1.1 1.2A8 8 0 0 1 4.2 3.9c.1-.6.6-1.1 1.2-1.1z"/></svg>Волков Дмитрий Олегович</span>
+        <span class="center-address">Москва, ул. Лесная, 10</span>
+      </button>
+    </div>
+
+    <div class="side-pane" data-side="rules" hidden>
+      <div class="label">Документ</div>
+      <div class="item" aria-current="true">
+        <span class="name"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg>Вводные фразы</span>
+      </div>
+      <button class="upload" id="add-rule" type="button">Загрузить регламент</button>
+      <p class="hint" id="rule-note" hidden>DOCX, PDF с текстовым слоем или TXT. Картинки и сканы не читаются.</p>
+    </div>
+
+    <div class="side-pane" data-side="summary" hidden>
+      <div class="label">Период</div>
+      <div class="period-presets"><button type="button" data-period="day" aria-pressed="true">День</button><button type="button" data-period="week" aria-pressed="false">Неделя</button><button type="button" data-period="month" aria-pressed="false">Месяц</button></div>
+      <div class="date-fields"><label>С<input id="stats-from" type="date" value="2026-11-27"></label><label>По<input id="stats-to" type="date" value="2026-11-27"></label></div>
+      <p class="hint" id="period-error" role="status" hidden>Дата начала должна быть не позже даты окончания.</p>
+      <div class="label">Участники</div>
+      <button class="sub" type="button" data-person="all" aria-current="true"><span>Общая сводка</span><span class="count" data-person-count="all"></span></button>
+      <div id="stats-people"></div>
+      <p class="hint">Показатели пересчитываются за выбранный период. Демонстрационные данные.</p>
+    </div>
+
+
+<div class="side-pane" data-side="reports" hidden><div class="label">Отчёты</div><p class="hint">Выбор состава отчёта</p><p class="hint">Демонстрационный режим</p></div>
+<div class="side-pane" data-side="history" hidden><div class="label">История бекапов</div><p class="hint">Резервные копии и восстановление данных</p></div>
+<div class="side-pane" data-side="storage" hidden><div class="label">Данные</div><p class="hint">Локальное хранение</p><p class="hint">Демонстрационный режим</p></div>
+    <div class="side-pane" data-side="import" hidden><div class="label">Колл-центры и операторы</div><div id="import-people"></div></div>
+    <div class="side-pane" data-side="settings" hidden>
+      <p class="hint">История этого компьютера. Общей базы и синхронизации между рабочими местами нет.</p>
+    </div>
+
+
+  </aside>
+
+  <main class="main">
+    <section data-screen="calls">
+      <div class="banner" id="error" hidden>
+        <h2>Файл не принят</h2>
+        <p>запись.wma не открывается. Нужен MP3, WAV или M4A. Выберите другую запись, очередь остальных звонков не остановилась.</p>
+        <button class="solid" id="dismiss" type="button">Выбрать другой файл</button>
+      </div>
+      <div id="empty" hidden>
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>За 1 января 2024 записей нет</h1></div>
+        <p class="meta">Фильтр скрыл учебные звонки 27 ноября. Сбросьте дату, чтобы вернуться к журналу.</p>
+        <button class="solid" id="reset" type="button">Сбросить фильтр</button>
+      </div>
+
+      <article data-call="sokolova">
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Соколова Анна Сергеевна</h1></div>
+        <p class="meta">Москва, ул. Лесная, 10 · учебная запись</p>
+        <div class="player">
+          <button class="play" type="button" data-play aria-label="Слушать" aria-pressed="false">
+            <svg class="ico-play" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l10-5.5z" fill="currentColor"/></svg>
+            <svg class="ico-pause" width="12" height="12" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true" hidden><rect x="2.5" y="1.5" width="3" height="11" rx="1"/><rect x="8.5" y="1.5" width="3" height="11" rx="1"/></svg>
+          </button>
+          <div class="track" data-dur="760"><i></i></div>
+          <span class="clock" data-total="12:40">00:00 / 12:40</span>
+        </div>
+        <div class="cols">
+          <div>
+            <h2>Реплики</h2>
+            <button class="line" type="button" data-seek="12" data-label="00:12"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5" r="2.2"/><path d="M3.5 13.5c.7-2.3 2.2-3.4 4.5-3.4s3.8 1.1 4.5 3.4"/></svg>00:12 · оператор</span>Добрый день, компания Север, меня зовут Анна.</button>
+            <button class="line" type="button" data-seek="84" data-label="01:24"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h9v6h-3.5L5.5 12V9.5h-3z"/></svg>01:24 · клиент</span>Мне в другой компании назвали цену ниже.</button>
+            <button class="line" type="button" data-seek="242" data-label="04:02"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h9v6h-3.5L5.5 12V9.5h-3z"/></svg>04:02 · клиент</span>Я уже оставил заявку у них и переключаться не буду.</button>
+          </div>
+          <div>
+            <h2>Исход</h2>
+            <div class="line">Клиент ушёл. Его подтолкнула уже оставленная заявка у конкурента. Это не вывод из вводной фразы.</div>
+            <span class="pill">Конфликт</span>
+            <div class="fix">
+              <select id="fix-outcome" aria-label="Исход">
+                <option>Клиент ушёл</option>
+                <option>Клиент согласился</option>
+                <option>Недостаточно данных</option>
+              </select>
+              <button class="solid" id="save-fix" type="button">Сохранить правку</button>
+            </div>
+            <p class="note" id="fix-note" hidden>Оценка модели сохранена: ушёл, конфликт. Правка руководителя записана отдельно.</p>
+            <h2 class="space">Информирование</h2>
+            <p class="note">Регламент «Вводные фразы, ноябрь 2026». Проверяются только вводные фразы.</p>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.2 6.2 11.5 13 4.5"/></svg>Представиться — выполнено</span></div>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 2.8V8"/></svg>Назвать тариф — частично</span></div>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 8h10"/></svg>Абонентская плата — недостаточно данных</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article data-call="ibragimova" hidden>
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Ибрагимова Ольга Рустамовна</h1></div>
+        <p class="meta">Москва, ул. Лесная, 10 · учебная запись</p>
+        <div class="player">
+          <button class="play" type="button" data-play aria-label="Слушать" aria-pressed="false">
+            <svg class="ico-play" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l10-5.5z" fill="currentColor"/></svg>
+            <svg class="ico-pause" width="12" height="12" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true" hidden><rect x="2.5" y="1.5" width="3" height="11" rx="1"/><rect x="8.5" y="1.5" width="3" height="11" rx="1"/></svg>
+          </button>
+          <div class="track" data-dur="495"><i></i></div>
+          <span class="clock" data-total="08:15">00:00 / 08:15</span>
+        </div>
+        <div class="cols">
+          <div>
+            <h2>Реплики</h2>
+            <button class="line" type="button" data-seek="20" data-label="00:20"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5" r="2.2"/><path d="M3.5 13.5c.7-2.3 2.2-3.4 4.5-3.4s3.8 1.1 4.5 3.4"/></svg>00:20 · оператор</span>Добрый день, это Север, меня зовут Ольга.</button>
+            <button class="line" type="button" data-seek="190" data-label="03:10"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h9v6h-3.5L5.5 12V9.5h-3z"/></svg>03:10 · клиент</span>Беру этот тариф, цена после акции мне подходит.</button>
+          </div>
+          <div>
+            <h2>Исход</h2>
+            <div class="line">Клиент согласился. Причина — названная цена после акции. Признака конфликта нет.</div>
+            <h2 class="space">Информирование</h2>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.2 6.2 11.5 13 4.5"/></svg>Представиться — выполнено</span></div>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.2 6.2 11.5 13 4.5"/></svg>Цена после акции — выполнено</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article data-call="petrov" hidden>
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Петров Иван Алексеевич</h1></div>
+        <p class="meta">Москва, ул. Лесная, 10 · учебная запись</p>
+        <div class="line"><span class="state"><svg class="ico" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 12V7M6 13V4M13.5 12V6"/></svg>С 02:10 до 06:40 звук пропадает</span>Это не вина оператора и не конфликт.</div>
+        <div class="cols">
+          <div>
+            <h2>Реплики</h2>
+            <div class="line"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5" r="2.2"/><path d="M3.5 13.5c.7-2.3 2.2-3.4 4.5-3.4s3.8 1.1 4.5 3.4"/></svg>00:15 · оператор</span>Добрый день, компания Север.</div>
+            <div class="line"><span>02:10–06:40</span>Фрагмент неразборчив, цитаты нет.</div>
+          </div>
+          <div>
+            <h2>Исход</h2>
+            <div class="line">Недостаточно данных. Причина ухода не назначается, признак конфликта не ставится, оценка не снижается до нуля.</div>
+            <h2 class="space">Информирование</h2>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.2 6.2 11.5 13 4.5"/></svg>Представиться — выполнено</span></div>
+            <div class="line"><span class="state"><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 8h10"/></svg>Дальнейшие условия — недостаточно данных</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article data-call="morozova" hidden>
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Морозова Елена Андреевна</h1></div>
+        <p class="meta">Москва, ул. Лесная, 10 · учебная запись</p>
+        <h2 class="space">Распознавание</h2>
+        <p class="lead">Запись обрабатывается в SpeechKit. Отчёт появится здесь, когда текст будет готов. Уже сохранённые звонки можно смотреть без сети.</p>
+      </article>
+
+      <article data-call="volkov" hidden>
+        <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/><rect x="43" y="66" width="12" height="6" rx="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Волков Дмитрий Олегович</h1></div>
+        <p class="meta">Москва, ул. Лесная, 10 · учебная запись</p>
+        <div class="player">
+          <button class="play" type="button" data-play aria-label="Слушать" aria-pressed="false">
+            <svg class="ico-play" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l10-5.5z" fill="currentColor"/></svg>
+            <svg class="ico-pause" width="12" height="12" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true" hidden><rect x="2.5" y="1.5" width="3" height="11" rx="1"/><rect x="8.5" y="1.5" width="3" height="11" rx="1"/></svg>
+          </button>
+          <div class="track" data-dur="920"><i></i></div>
+          <span class="clock" data-total="15:20">00:00 / 15:20</span>
+        </div>
+        <div class="cols">
+          <div>
+            <h2>Реплики</h2>
+            <button class="line" type="button" data-seek="300" data-label="05:00"><span><svg class="ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h9v6h-3.5L5.5 12V9.5h-3z"/></svg>05:00 · клиент</span>Пока не готов, перезвоню сам на следующей неделе.</button>
+          </div>
+          <div>
+            <h2>Исход</h2>
+            <div class="line">Клиент ушёл. Причина — отложил решение. Конкурент не назван, признак конфликта не ставится.</div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section data-screen="rules" hidden>
+      <div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="29" y="15" width="40" height="59" rx="6"/><path d="M39 30h20M39 40h20M47 51h12M47 61h12"/><path d="m35 51 3 3 5-6m-8 14 3 3 5-6" stroke="var(--page-art-accent)"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Вводные фразы</h1></div>
+      <p class="meta">Ноябрь 2026 · DOCX · действует с 1 ноября · текст извлечён локально, без нейросети</p>
+      <div class="cols">
+        <div>
+          <h2 class="space">Что проверяется</h2>
+          <div class="line">Представьтесь: назовите компанию и своё имя.</div>
+          <div class="line">Назовите тариф, который обсуждаете.</div>
+          <div class="line">Если клиент спрашивает цену после акции, назовите её.</div>
+        </div>
+        <div>
+          <h2 class="space">Чего регламент не делает</h2>
+          <p class="lead">Дальше регламент ничего не требует. Причина согласия или ухода из этих фраз не выводится.</p>
+        </div>
+      </div>
+    </section>
+
+    <section data-screen="summary" hidden>
+      <div class="bar"><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M23 20v52h54"/><rect x="32" y="47" width="9" height="17" rx="2"/><rect x="48" y="35" width="9" height="29" rx="2"/><rect x="64" y="22" width="9" height="42" rx="2" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1 id="stats-title">Общая сводка</h1></div><span class="pill">Демо</span></div>
+      <p class="meta" id="stats-caption"></p>
+      <div class="section-tabs" role="tablist" aria-label="Статистика"><button type="button" role="tab" data-stat-tab="overview" aria-selected="true">Обзор</button><button type="button" role="tab" data-stat-tab="outcomes" aria-selected="false">Исходы</button><button type="button" role="tab" data-stat-tab="checks" aria-selected="false">Информирование</button><button type="button" role="tab" data-stat-tab="coverage" aria-selected="false">Охват проверки</button><button type="button" role="tab" data-stat-tab="calls" aria-selected="false">Звонки</button></div>
+      <div id="stats-empty" class="hint" hidden>За этот период звонков нет. Выберите другой период.</div>
+      <div id="stats-content">
+        <div class="metrics" data-stat-view="overview" id="stats-metrics"></div>
+        <div class="stats-grid">
+          <div class="stat-block" data-stat-view="overview outcomes"><h2>Исходы разговоров</h2><p class="meta">По готовым звонкам</p><div id="outcome-chart"></div></div>
+          <div class="stat-block" data-stat-view="overview"><h2>Динамика звонков</h2><p class="meta">Готовые звонки по дням</p><div id="daily-chart" class="daily-chart"></div></div>
+          <div class="stat-block" data-stat-view="checks"><h2>Информирование</h2><p class="meta">Применимые обязательные пункты</p><div id="checks-chart"></div></div>
+          <div class="stat-block" data-stat-view="coverage"><h2>Охват проверки</h2><p class="meta">Технические ограничения учитываются отдельно</p><div id="coverage-chart"></div><p class="hint">Непроверяемые пункты не считаются пропусками или ошибками и не снижают оценку оператора.</p></div>
+        </div>
+        <div data-stat-view="calls"><div class="bar space"><h2>Звонки за период</h2><span id="stats-table-count" class="meta"></span></div>
+        <div style="overflow:auto"><table><thead><tr><th>Дата</th><th>Участник</th><th>Исход</th><th>Причина</th><th>Конфликт</th></tr></thead><tbody id="stats-rows"></tbody></table></div>
+        </div><p class="hint">Полнота и корректность учитываются отдельно. Конфликт не входит в нарушения регламента. Общий балл не рассчитывается.</p>
+      </div>
+    </section>
+
+
+<section data-screen="reports" hidden><div class="bar"><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M29 17h28l12 12v43H29zM57 17v14h12M39 43h20M39 52h14M39 61h10"/><path d="M72 48v24m-7-7 7 7 7-7" stroke="var(--page-art-accent)"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Отчёты и экспорт</h1></div><span class="pill">Демо</span></div><p class="meta">Выбор состава отчёта</p><div class="structured-list"><div class="structured-row"><h2>По звонку</h2><div>PDF</div><p class="meta">Карточка, результаты и доказательства</p></div><div class="structured-row"><h2>Сводный отчёт</h2><div>XLSX</div><p class="meta">Звонки, проверки, доказательства, сведения</p></div><div class="structured-row"><h2>Выбор данных</h2><div>Текущий период и участник</div><p class="meta">Фильтры задаются в статистике</p></div></div><p class="hint">Экспорт в этом макете не создаёт файл. Итоговый XLSX должен содержать правила подсчёта и версии результатов.</p></section>
+<section data-screen="history" hidden><div class="bar"><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M23 39a27 27 0 1 1 1 24M23 23v16h16"/><path d="M49 30v21l13 7" stroke="var(--page-art-accent)"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>История бекапов</h1></div><span class="pill">Демо</span></div><p class="meta">Резервные копии данных</p><div class="structured-list"><div class="structured-row"><h2>Резервных копий пока нет</h2><p class="meta">После создания бекапа здесь появятся дата, размер и результат сохранения.</p></div></div><p class="hint">Файлы сохраняются атомарно: завершённая запись заменяет предыдущую целиком.</p></section>
+<section data-screen="storage" hidden><div class="storage-columns"><div class="center-column"><div class="bar"><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M28 73V32l21-14 21 14v41M21 73h56M41 73V58h16v15M38 33h3m15 0h3M38 44h3m15 0h3"/><path d="M20 46v-7a29 29 0 0 1 58 0v7" stroke="var(--page-art-accent)"/><rect x="16" y="44" width="9" height="15" rx="4" fill="var(--page-art-accent)" stroke="none"/><rect x="73" y="44" width="9" height="15" rx="4" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Колл-центры</h1></div></div><button type="button" id="open-center" class="center-add-button">＋ Добавить колл-центр</button><dialog id="center-dialog" aria-labelledby="center-dialog-title"><form id="center-form"><div class="center-dialog-heading"><h2 id="center-dialog-title">Новый колл-центр</h2><button type="button" id="close-center" aria-label="Закрыть">×</button></div><p class="note">Укажите название и адрес. Участников можно добавить после создания.</p><label>Название колл-центра<input name="title" placeholder="Например, Центральный" required maxlength="120" autocomplete="organization"></label><label>Адрес<input name="address" placeholder="Город, улица, дом" required maxlength="240" autocomplete="street-address"></label><div class="center-dialog-actions"><button type="button" id="cancel-center">Отмена</button><button type="submit" class="solid">Добавить</button></div></form></dialog><p id="center-status" role="status"></p><div id="centers"></div></div><section class="regulation-library"><div class="regulation-heading"><div><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="29" y="17" width="40" height="58" rx="6"/><path d="M39 30h20M47 43h12M47 57h12"/><path d="m35 43 3 3 5-6m-8 17 3 3 5-6" stroke="var(--page-art-accent)"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h2>Регламенты</h2></div><p class="note">Мягкая проверка по смыслу: допустимы перефразирование и естественная речь.</p></div><button type="button" class="center-add-button" id="upload-regulation">＋ Загрузить регламент</button></div><input type="file" id="regulation-files" multiple hidden><p class="note">Документы, таблицы, презентации, текст и изображения. PDF, DOC/DOCX, ODT, RTF, TXT, MD, HTML, XLS/XLSX, CSV, PPT/PPTX, ODP, PNG/JPG и другие форматы — после извлечения текста или OCR.</p><label class="regulation-current">Текущий регламент<select id="current-regulation"><option value="">Не выбран</option></select></label><p id="regulation-status" role="status" class="note"></p><div id="regulation-list"></div><details id="regulation-preview"><summary>Текст текущего регламента</summary><pre id="regulation-text"></pre></details></section></div></section>
+    <section data-screen="import" hidden><div class="bar"><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M24 49v21h50V49M49 58V19m-14 14 14-14 14 14"/><path d="M35 70h28" stroke="var(--page-art-accent)"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Импорт записей</h1></div><span class="pill">Демо</span></div><p class="note">MP3, WAV, M4A · выберите оператора слева и добавьте записи</p><div id="import-draft"><div id="import-cards"></div><p id="import-feedback" role="status"></p><button class="solid" id="start-import" disabled>Начать обработку</button></div><div id="import-progress" hidden><div class="batch-toolbar"><h2>Обработка записей</h2><button id="new-import">Новая загрузка</button></div><p class="note">Демонстрация этапов. Запись попадает в журнал только после полного завершения.</p><div class="queue-scroll"><table class="queue-table"><thead><tr><th>Оператор</th><th>Аудиозапись</th><th>Длительность</th><th>Статус</th><th></th></tr></thead><tbody id="import-rows"></tbody></table></div></div></section>
+    <section data-screen="settings" hidden>
+      <div class="settings-heading"><div><div class="illustrated-heading"><div class="page-art" aria-hidden="true"><svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="23" y="19" width="52" height="23" rx="6"/><rect x="23" y="51" width="52" height="23" rx="6"/><path d="M45 30h19M45 62h19M49 42v9"/><circle cx="34" cy="30" r="3" fill="var(--page-art-accent)" stroke="none"/><circle cx="34" cy="62" r="3" fill="var(--page-art-accent)" stroke="none"/></g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg></div><h1>Серверы и модели</h1></div><p class="note">Подключения для распознавания записей и анализа диалогов</p></div></div>
+      <div class="model-settings model-controls model-catalog" aria-busy="false">
+        <div class="server-columns" id="model-list">
+          <section><h2>Распознавание аудио</h2><label for="audio-model">Сервис распознавания</label><select id="audio-model"><option>Yandex SpeechKit</option></select><table><thead><tr><th>Сервер / модель</th><th>Доступ</th></tr></thead><tbody id="audio-rows"></tbody></table></section>
+          <section><h2>Анализ диалога</h2><label for="dialog-model">Сервис анализа</label><select id="dialog-model"><option>Yandex AI Studio</option></select><table><thead><tr><th>Сервер / модель</th><th>Доступ</th></tr></thead><tbody id="dialog-rows"></tbody></table></section>
+        </div>
+        <div class="server-actions"><button class="add-server" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><path d="M7 6.5h2M12 17h8m-4-4v8M3 14v5a2 2 0 0 0 2 2h3"/></svg>Добавить сервер</button><button class="solid model-check" id="ping" type="button"><span class="check-spinner" aria-hidden="true"></span><span id="ping-label">Проверить доступ</span></button></div>
+        <span id="model-count" class="note">2 сервиса</span>
+        <p class="note" id="ping-note" role="status">Доступ ещё не проверен.</p>
+      </div>
+      <dialog id="server-dialog"><form id="server-form"><h2>Свой сервер</h2><label>Назначение<select name="kind"><option value="audio">Распознавание аудио</option><option value="dialog">Анализ диалога</option></select></label><label>Название<input name="title" required maxlength="100"></label><label>Адаптер<select name="adapter"><option>Yandex</option><option>SaluteSpeech</option><option>GigaChat</option><option>Совместимый API</option></select></label><label>Адрес API<input name="endpoint" type="url" placeholder="https://" required></label><label>Модель / версия<input name="model" required></label><label>Способ авторизации<select name="auth"><option>API Key</option><option>Bearer token</option></select></label><label>Ключ / токен<input name="secret" type="password" autocomplete="off"></label><label>Идентификатор каталога / проекта<input name="project"></label><p class="note">Новое подключение — для теста на синтетических данных. Ключ действует только до закрытия страницы.</p><p id="server-error" role="alert"></p><div class="form-actions"><button type="button" id="cancel-server">Отмена</button><button class="solid" type="submit">Добавить сервер</button></div></form></dialog>
+    </section>
+<section data-screen="logs" hidden><h1>Логи импорта</h1><p class="note">Журнал демонстрационных загрузок и условных бекапов</p><div id="import-logs"></div></section></main>
+</div>
+<button id="import-float" hidden aria-live="polite"></button>
+<script>
+const menuHost=document.querySelector('.rail-hover'),menuToggle=document.getElementById('menu-toggle');
+function setMenu(open){menuHost.classList.toggle('menu-open',open);menuToggle.setAttribute('aria-expanded',String(open));menuToggle.setAttribute('aria-label',open?'Закрыть меню':'Открыть меню');}
+menuToggle.onclick=()=>setMenu(!menuHost.classList.contains('menu-open'));
+document.addEventListener('click',event=>{if(!menuHost.contains(event.target))setMenu(false);});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'){setMenu(false);menuToggle.focus();}});
+document.querySelectorAll('.rail [data-go]').forEach(button=>button.addEventListener('click',()=>setMenu(false)));
+
+
+setTimeout(()=>document.getElementById('startup')?.remove(),5200);
+</script>
+<script>
+
+  const root = document.documentElement;
+  root.dataset.theme = "dark";
+  let current = "sokolova";
+  let callDetail = false;
+  let bucket = "";
+
+  function theme(name) {
+    root.dataset.theme = name;
+    document.getElementById("theme-toggle").setAttribute("aria-checked", String(name === "dark"));
+  }
+  document.getElementById("theme-toggle").onclick = () => theme(root.dataset.theme === "light" ? "dark" : "light");
+
+  function applyList() {
+    const q = document.getElementById("q").value.trim().toLowerCase();
+    const old = document.getElementById("date-old").getAttribute("aria-pressed") === "true";
+    document.querySelectorAll("[data-open]").forEach((row) => {
+      const buckets = row.dataset.bucket.split(/\s+/);
+      const name = row.dataset.name;
+      row.hidden = old || (bucket && !buckets.includes(bucket)) || (q && !name.includes(q));
+    });
+    document.getElementById("empty").hidden = !old;
+    document.querySelectorAll("[data-call]").forEach((card) => {
+      card.hidden = !callDetail || old || card.dataset.call !== current;
+    });
+  }
+
+  function show(id) {
+    document.querySelectorAll("[data-screen]").forEach((s) => { s.hidden = s.dataset.screen !== id; });
+    document.querySelectorAll("[data-side]").forEach((s) => { s.hidden = s.dataset.side !== id; });
+    document.querySelectorAll(".rail button[data-go]").forEach((b) => {
+      if (b.dataset.go === id) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
+    if (id === "calls") { callDetail = false; applyList(); }
+  }
+
+  document.querySelectorAll(".rail button[data-go]").forEach((b) => {
+    b.addEventListener("click", () => show(b.dataset.go));
+  });
+
+  document.querySelectorAll("[data-open]").forEach((row) => {
+    row.addEventListener("click", () => {
+      current = row.dataset.open; callDetail = true;
+      document.querySelectorAll("[data-open]").forEach((b) => {
+        if (b === row) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+      applyList();
+    });
+  });
+
+  document.querySelectorAll("[data-bucket-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const on = btn.getAttribute("aria-pressed") === "true";
+      document.querySelectorAll("[data-bucket-btn]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+      bucket = on ? "" : btn.dataset.bucketBtn;
+      if (!on) btn.setAttribute("aria-pressed", "true");
+      applyList();
+    });
+  });
+
+  function setDate(old) {
+    document.getElementById("date-old").setAttribute("aria-pressed", String(old));
+    document.getElementById("date-now").setAttribute("aria-pressed", String(!old));
+    applyList();
+  }
+  document.getElementById("date-old").onclick = () => setDate(true);
+  document.getElementById("date-now").onclick = () => setDate(false);
+  document.getElementById("reset").onclick = () => setDate(false);
+  document.getElementById("q").addEventListener("input", applyList);
+
+  document.getElementById("upload").onclick = () => { show("import"); document.getElementById("import-draft").hidden = false; document.getElementById("import-progress").hidden = true; renderImportCards(); };
+  document.getElementById("dismiss").onclick = () => { document.getElementById("error").hidden = true; };
+
+  document.querySelectorAll("[data-seek]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const card = btn.closest("article");
+      const track = card.querySelector(".track");
+      const clock = card.querySelector(".clock");
+      if (!track || !clock) return;
+      const at = Number(btn.dataset.seek);
+      const dur = Number(track.dataset.dur);
+      track.querySelector("i").style.left = Math.min(100, (at / dur) * 100) + "%";
+      clock.textContent = btn.dataset.label + " / " + clock.dataset.total;
+    });
+  });
+
+  document.querySelectorAll("[data-play]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const on = btn.getAttribute("aria-pressed") !== "true";
+      btn.setAttribute("aria-pressed", String(on));
+      btn.setAttribute("aria-label", on ? "Пауза" : "Слушать");
+      btn.querySelector(".ico-play").hidden = on;
+      btn.querySelector(".ico-pause").hidden = !on;
+    });
+  });
+
+  document.getElementById("save-fix").onclick = () => { document.getElementById("fix-note").hidden = false; };
+  document.getElementById("add-rule").onclick = () => { document.getElementById("rule-note").hidden = false; };
+
+
+  const serverSymbol = '<svg class="server-glyph" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="14" width="18" height="7" rx="2" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="6.5" r="1" fill="var(--server-accent)"/><circle cx="7" cy="17.5" r="1" fill="var(--server-accent)"/><path d="M12 6.5h5M12 17.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  function decorateServers() {
+    document.querySelectorAll('.model-row').forEach(row => {
+      const info = row.firstElementChild;
+      if (info.querySelector('.server-info')) return;
+      const wrapper = document.createElement('div'); wrapper.className = 'server-info';
+      const icon = document.createElement('span'); icon.className = 'server-icon'; icon.setAttribute('aria-hidden','true'); icon.innerHTML = serverSymbol;
+      while(info.firstChild) wrapper.append(info.firstChild); wrapper.prepend(icon); info.append(wrapper);
+    });
+  }
+  const customServers = [];
+  function addServerRow(kind, title, detail, yandex=false) {
+    const row=document.createElement('tr'); row.className='model-row';
+    const info=document.createElement('td'); const wrap=document.createElement('div');wrap.className='server-info';
+    const mark=document.createElement('span');mark.className='server-icon';if(yandex)mark.innerHTML=serverSymbol;else mark.innerHTML='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h2M7 17.5h2M12 6.5h5M12 17.5h5"/></svg>';
+    const text=document.createElement('div');const name=document.createElement('strong');name.textContent=title;const sub=document.createElement('small');sub.textContent=detail;text.append(name,sub);wrap.append(mark,text);info.append(wrap);
+    const cell=document.createElement('td');const state=document.createElement('span');state.className='access-state';state.textContent='Не проверено';cell.append(state);row.append(info,cell);document.getElementById(kind+'-rows').append(row);
+  }
+  addServerRow('audio','Yandex SpeechKit','Распознавание аудио',true);addServerRow('dialog','Yandex AI Studio','Анализ диалога',true);
+  const serverDialog=document.getElementById('server-dialog');
+  document.querySelectorAll('.add-server').forEach(button=>button.onclick=()=>{ document.querySelector('#server-form [name=kind]').value=button.dataset.kind||'audio'; serverDialog.showModal(); });
+  document.getElementById('cancel-server').onclick=()=>serverDialog.close();
+  document.getElementById('server-form').onsubmit=event=>{event.preventDefault();const form=event.target;const values=Object.fromEntries(new FormData(form));const url=new URL(values.endpoint);if(url.protocol!=='https:'){document.getElementById('server-error').textContent='Укажите адрес HTTPS.';return;}customServers.push(values);const select=document.getElementById(values.kind+'-model');select.add(new Option(values.title, 'custom-'+customServers.length));select.value='custom-'+customServers.length;addServerRow(values.kind,values.title,values.model);refreshPickers();document.getElementById('model-count').textContent=(2+customServers.length)+' сервиса';form.reset();serverDialog.close();};
+  const pickers = [];
+  function closePickers() { pickers.forEach(p => { p.menu.hidden = true; p.trigger.setAttribute('aria-expanded','false'); }); }
+  function refreshPickers() { pickers.forEach(p => p.refresh()); }
+  document.querySelectorAll('.model-controls select').forEach(select => {
+    const wrapper = document.createElement('div'); wrapper.className = 'model-picker'; select.before(wrapper); wrapper.append(select); select.hidden = true;
+    const trigger = document.createElement('button'); trigger.type = 'button'; trigger.className = 'picker-trigger'; trigger.setAttribute('aria-haspopup','listbox'); trigger.setAttribute('aria-expanded','false'); trigger.setAttribute('aria-labelledby',select.id + '-label ' + select.id + '-value');
+    document.querySelector('label[for="'+select.id+'"]').id = select.id + '-label';
+    trigger.innerHTML = '<span class="server-icon" aria-hidden="true">'+serverSymbol+'</span><span class="picker-value" id="'+select.id+'-value"></span><svg class="picker-chevron" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><path d="m4 6 4 4 4-4"/></svg>';
+    const menu = document.createElement('div'); menu.className = 'picker-options'; menu.id = select.id+'-options'; menu.role = 'listbox'; menu.setAttribute('aria-labelledby',select.id+'-label'); menu.hidden = true; trigger.setAttribute('aria-controls',menu.id); wrapper.append(trigger, menu);
+    const picker = {menu,trigger,refresh() {
+      trigger.querySelector('.picker-value').textContent = select.selectedOptions[0]?.textContent || 'Выберите модель'; trigger.disabled = select.disabled;
+      menu.replaceChildren(); Array.from(select.options).forEach(option => {
+        const item = document.createElement('button'); item.type='button'; item.className='picker-option'; item.role='option'; item.textContent=option.textContent; { const mark=document.createElement('span');mark.className='server-icon';mark.innerHTML=serverSymbol;item.prepend(mark); } item.setAttribute('aria-selected',String(option.selected));
+        item.onclick=()=>{ select.value=option.value; select.dispatchEvent(new Event('change',{bubbles:true})); picker.refresh(); closePickers(); trigger.focus(); }; menu.append(item);
+      });
+    }}; pickers.push(picker); picker.refresh();
+    function openPicker() { const open=menu.hidden; closePickers(); if(open) { menu.hidden=false; trigger.setAttribute('aria-expanded','true'); (menu.querySelector('[aria-selected="true"]')||menu.firstElementChild)?.focus(); } }
+    trigger.onclick=openPicker;
+    trigger.onkeydown=e=>{ if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault(); if(menu.hidden)openPicker();} };
+    wrapper.onkeydown=e=>{
+      if(e.key==='Escape'){e.preventDefault(); closePickers(); trigger.focus();}
+      const items=Array.from(menu.children); const index=items.indexOf(document.activeElement);
+      if(!menu.hidden && index>=0 && ['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault(); items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();}
+    };
+    wrapper.addEventListener('focusout',e=>{if(!wrapper.contains(e.relatedTarget))closePickers();});
+    document.querySelector('label[for="'+select.id+'"]').onclick=e=>{e.preventDefault();trigger.focus();};
+  });
+  document.addEventListener('click',e=>{if(!e.target.closest('.model-picker'))closePickers();});
+  decorateServers();
+
+  document.getElementById("ping").onclick = async () => {
+    if ([document.getElementById('audio-model').value,document.getElementById('dialog-model').value].some(value=>value.startsWith('custom-'))) {document.getElementById('ping-note').textContent='Подключение добавлено в макет. Проверка своего сервера требует подключения соответствующего адаптера.';return;}
+    const button = document.getElementById("ping");
+    const note = document.getElementById("ping-note");
+    const catalog = document.querySelector(".model-catalog");
+    button.disabled = true;
+    button.classList.add("checking");
+    catalog.setAttribute("aria-busy", "true");
+    document.getElementById("ping-label").textContent = "Проверяем доступ…";
+    note.textContent = "Запрашиваем список моделей и проверяем разрешения…";
+    document.querySelectorAll(".access-state").forEach(el => { el.textContent = "Проверяется…"; el.dataset.access = "checking"; el.closest(".model-row").classList.remove("result-in"); });
+    try {
+      const response = await fetch("/api/models/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audio: document.getElementById("audio-model").value, dialog: document.getElementById("dialog-model").value }), signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error("server");
+      const data = await response.json();
+      if (!Array.isArray(data.models) || data.models.some(m => typeof m.id !== "string" || typeof m.name !== "string" || typeof m.available !== "boolean")) throw new Error("format");
+      const list = document.getElementById("model-list");
+      document.getElementById("audio-rows").replaceChildren(); document.getElementById("dialog-rows").replaceChildren();
+      data.models.forEach(model => {
+        const row = document.createElement("tr"); row.className = "model-row";
+        const info = document.createElement("td");
+        const title = document.createElement("strong"); title.textContent = model.name;
+        const detail = document.createElement("small"); detail.textContent = model.provider || model.id;
+        const state = document.createElement("span"); state.className = "access-state"; state.dataset.access = model.available ? "yes" : "no"; state.textContent = model.available ? "Доступна" : "Нет доступа";
+        info.append(title, detail); const cell=document.createElement("td");cell.append(state);row.append(info,cell);document.getElementById(model.kind === "audio" ? "audio-rows" : "dialog-rows").append(row);
+      });
+      for (const [id, kind] of [["audio-model", "audio"], ["dialog-model", "dialog"]]) {
+        const select = document.getElementById(id); const previous = select.value;
+        const models = data.models.filter(m => m.kind === kind && m.available);
+        select.replaceChildren();
+        models.forEach(m => select.add(new Option(m.name, m.id)));
+        if (!models.length) select.add(new Option("Нет доступных моделей", ""));
+        select.disabled = !models.length;
+        if (models.some(m => m.id === previous)) select.value = previous;
+      }
+      document.getElementById("model-count").textContent = "Найдено: " + data.models.length;
+      decorateServers(); refreshPickers();
+      document.querySelectorAll(".model-row").forEach(row => row.classList.add("result-in"));
+      note.textContent = data.models.length ? "Проверка завершена. Доступные модели можно выбрать над таблицами." : "Сервер не вернул доступных моделей.";
+    } catch (error) {
+      document.querySelectorAll(".access-state").forEach(el => { el.textContent = "Не подтверждено"; el.dataset.access = "error"; el.closest(".model-row").classList.add("result-in"); });
+      note.textContent = "Не удалось проверить доступ. Проверьте подключение и настройку сервера, затем повторите запрос.";
+    } finally {
+      button.disabled = false; button.classList.remove("checking");
+      catalog.setAttribute("aria-busy", "false");
+      document.getElementById("ping-label").textContent = "Проверить повторно";
+    }
+  };
+
+  const statsNames = {sokolova:"Соколова",ibragimova:"Ибрагимова",petrov:"Петров",volkov:"Волков",morozova:"Морозова"};
+  const statsRecords = [
+    {id:"sokolova",date:"2026-11-27",outcome:"Клиент ушёл",reason:"Заявка у конкурента",conflict:true,done:1,partial:1,missing:0,wrong:0,fixed:0,unknown:1},
+    {id:"ibragimova",date:"2026-11-27",outcome:"Клиент согласился",reason:"Цена после акции",done:2,partial:0,missing:0,wrong:0,fixed:0,unknown:0},
+    {id:"petrov",date:"2026-11-27",outcome:"Недостаточно данных",reason:"Исход не установлен",done:1,partial:0,missing:0,wrong:0,fixed:0,unknown:1},
+    {id:"volkov",date:"2026-11-27",outcome:"Клиент ушёл",reason:"Отложил решение",done:1,partial:0,missing:1,wrong:0,fixed:0,unknown:0},
+    {id:"morozova",date:"2026-11-27",pending:true},
+    {id:"sokolova",date:"2026-11-25",outcome:"Клиент согласился",reason:"Подошли условия",done:3,partial:0,missing:0,wrong:0,fixed:1,unknown:0},
+    {id:"ibragimova",date:"2026-11-24",outcome:"Требует проверки",reason:"Нет однозначного решения",done:1,partial:1,missing:0,wrong:1,fixed:0,unknown:0},
+    {id:"volkov",date:"2026-11-22",outcome:"Клиент ушёл",reason:"Отказ без конкурента",done:2,partial:0,missing:1,wrong:0,fixed:0,unknown:0}
+  ];
+  let statsPerson="all";
+  const from=document.getElementById("stats-from"), to=document.getElementById("stats-to");
+  const people=document.getElementById("stats-people");
+  people.innerHTML=Object.entries(statsNames).map(([id,name])=>'<button type="button" class="sub" data-person="'+id+'"><span>'+name+'</span><span class="count" data-person-count="'+id+'"></span></button>').join("");
+  function chartRow(label,value,total,kind="") {
+    return '<div class="chart-row '+kind+'"><span>'+label+'</span><div class="chart-track"><div class="chart-fill" style="width:'+(total?100*value/total:0)+'%"></div></div><b>'+value+'</b></div>';
+  }
+  function renderStats(){
+    const valid=!!from.value && !!to.value && from.value<=to.value;
+    document.getElementById("period-error").hidden=valid;
+    const period=valid?statsRecords.filter(r=>r.date>=from.value&&r.date<=to.value):[];
+    document.querySelectorAll("[data-person-count]").forEach(el=>el.textContent=period.filter(r=>el.dataset.personCount==="all"||r.id===el.dataset.personCount).length);
+    document.querySelectorAll("[data-person]").forEach(el=>el.setAttribute("aria-current",String(el.dataset.person===statsPerson)));
+    const selected=period.filter(r=>statsPerson==="all"||r.id===statsPerson);
+    const ready=selected.filter(r=>!r.pending), n=ready.length;
+    const sum=key=>ready.reduce((a,r)=>a+(r[key]||0),0);
+    const fmt=date=>date.split("-").reverse().join(".");
+    document.getElementById("stats-title").textContent=statsPerson==="all"?"Общая сводка":statsNames[statsPerson];
+    document.getElementById("stats-caption").textContent=valid?fmt(from.value)+" — "+fmt(to.value)+" · "+(statsPerson==="all"?"Все участники":"Статистика участника")+" · демонстрационные данные":"Выберите корректный период";
+    document.getElementById("stats-empty").hidden=selected.length>0||!valid;
+    document.getElementById("stats-content").hidden=!valid||!selected.length;
+    const conflicts=ready.filter(r=>r.conflict).length;
+    const assessed=sum("done")+sum("partial")+sum("missing");
+    document.getElementById("stats-metrics").innerHTML=[
+      ["Звонки",selected.length,n+" готово · "+(selected.length-n)+" в обработке"],
+      ["Клиент согласился",ready.filter(r=>r.outcome==="Клиент согласился").length,"Из "+n+" готовых звонков"],
+      ["Уход к конкуренту",conflicts,"Подтверждённый признак конфликта"],
+      ["Оценено пунктов",assessed,sum("unknown")+" непроверяемых · без штрафа"]
+    ].map(([label,value,note])=>'<div class="metric"><span>'+label+'</span><strong>'+value+'</strong><small>'+note+'</small></div>').join("");
+    document.getElementById("outcome-chart").innerHTML=["Клиент согласился","Клиент ушёл","Недостаточно данных","Требует проверки"].map((label,i)=>chartRow(label,ready.filter(r=>r.outcome===label).length,n,i>1?"outline":i?"secondary":"")).join("");
+    document.getElementById("checks-chart").innerHTML=[["Выполнено","done"],["Частично","partial"],["Не выполнено","missing"]].map(([label,key],i)=>chartRow(label,sum(key),assessed,i?"secondary":"")).join("")+'<p class="hint">Корректность: неверные сведения — '+sum("wrong")+'; исправлено оператором — '+sum("fixed")+'. Счётчики учитываются отдельно от полноты.</p>';
+    document.getElementById("coverage-chart").innerHTML=chartRow("Оценено",assessed,assessed+sum("unknown"))+chartRow("Непроверяемые",sum("unknown"),assessed+sum("unknown"),"outline")+(assessed?"":'<p class="hint">Оценка не сформирована</p>');
+    const dates=[...new Set(period.map(r=>r.date))].sort();
+    const max=Math.max(1,...dates.map(d=>ready.filter(r=>r.date===d).length));
+    document.getElementById("daily-chart").innerHTML=dates.map(d=>{const v=ready.filter(r=>r.date===d).length;return '<div class="day-column"><span>'+v+'</span><div class="day-bar" style="height:'+(v/max*95)+'px"></div><span>'+fmt(d).slice(0,5)+'</span></div>';}).join("");
+    document.getElementById("stats-table-count").textContent=selected.length+" записей";
+    document.getElementById("stats-rows").innerHTML=selected.map(r=>'<tr><td>'+fmt(r.date)+'</td><td>'+statsNames[r.id]+'</td><td>'+(r.pending?"Распознавание":r.outcome)+'</td><td>'+(r.reason||"—")+'</td><td>'+(r.conflict?'<span class="pill tight">Да</span>':r.pending?"—":"Нет")+'</td></tr>').join("");
+  }
+  document.querySelectorAll("[data-person]").forEach(b=>b.onclick=()=>{statsPerson=b.dataset.person;renderStats();});
+  [from,to].forEach(el=>el.onchange=()=>{document.querySelectorAll("[data-period]").forEach(b=>b.setAttribute("aria-pressed","false"));renderStats();});
+  document.querySelectorAll("[data-period]").forEach(b=>b.onclick=()=>{
+    to.value="2026-11-27";from.value=b.dataset.period==="day"?"2026-11-27":b.dataset.period==="week"?"2026-11-21":"2026-11-01";
+    document.querySelectorAll("[data-period]").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));renderStats();
+  });
+  renderStats();
+  if(location.hash==="#summary") show("summary");
+
+  function setStatTab(key){
+    document.querySelectorAll("[data-stat-tab]").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.statTab===key)));
+    document.querySelectorAll("[data-stat-view]").forEach(el=>el.hidden=!el.dataset.statView.split(" ").includes(key));
+  }
+  document.querySelectorAll("[data-stat-tab]").forEach(b=>b.onclick=()=>setStatTab(b.dataset.statTab));
+  setStatTab("overview");
+
+  let centers = [];
+  try { centers = JSON.parse(localStorage.getItem('sky-centers') || '[]'); if (!Array.isArray(centers)) centers = []; } catch {}
+  function renderCenters() {
+    const host = document.getElementById('centers'); host.replaceChildren();
+    centers.forEach(center => {
+      const article = document.createElement('article');
+      const heading = document.createElement('h2'); heading.textContent = center.title;
+      const address = document.createElement('p'); address.textContent = center.address;
+      const list = document.createElement('ul');
+      center.members.forEach(name => { const item = document.createElement('li'); item.textContent = name; list.append(item); });
+      const form = document.createElement('form'); form.className = 'member-form';
+      const fields = ['Фамилия', 'Имя', 'Отчество'].map(label => { const input = document.createElement('input'); input.required = true; input.placeholder = label; input.setAttribute('aria-label', label); form.append(input); return input; });
+      const add = document.createElement('button'); add.type = 'submit'; add.textContent = '+ Добавить участника'; form.append(add);
+      form.onsubmit = event => { event.preventDefault(); if(fields.some(input => !input.value.trim())) return; center.members.push(fields.map(input => input.value.trim()).join(' ')); saveCenters(); };
+      article.append(heading,address,list,form); host.append(article);
+    });
+  }
+  function saveCenters() { try {localStorage.setItem('sky-centers',JSON.stringify(centers));} catch {document.getElementById('center-status').textContent = 'Не удалось сохранить изменения в браузере.';} renderCenters(); renderImportPeople(); }
+  document.getElementById('center-form').onsubmit = event => { event.preventDefault(); const form = event.target; const title = form.elements.title.value.trim(), address = form.elements.address.value.trim(); if (!title || !address) return; centers.push({title,address,members:[]}); saveCenters(); form.reset(); document.getElementById("center-dialog").close(); };
+  renderCenters();
+
+ const importCards=[];const importJobs=[];const importLog=[];let importRunning=false;let batchNumber=0;
+ const $i=id=>document.getElementById(id);
+ function importNode(tag,text,cls) {const el=document.createElement(tag);if(text)el.textContent=text;if(cls)el.className=cls;return el;}
+ function renderImportPeople(){const host=$i('import-people');host.replaceChildren();if(!centers.length){host.append(importNode('p','Добавьте колл-центр и участников в разделе «Данные».'));return;}centers.forEach((center,ci)=>{const group=importNode('details');group.open=true;group.append(importNode('summary',center.title),importNode('p',center.address));center.members.forEach((name,mi)=>{const row=importNode('div',null,'operator-add');const add=importNode('button','+');add.type='button';add.setAttribute('aria-label','Добавить карточку: '+name);add.onclick=()=>{if(importRunning){$i('import-feedback').textContent='Дождитесь завершения текущей загрузки.';return;}let card=importCards.find(c=>c.key===ci+':'+mi);if(!card){card={key:ci+':'+mi,name,center:center.title,address:center.address,files:[]};importCards.push(card);} $i('import-draft').hidden=false;$i('import-progress').hidden=true;renderImportCards();};row.append(importNode('span',name),add);group.append(row);});host.append(group);});}
+ function renderImportCards(){const host=$i('import-cards');host.replaceChildren();for(const card of importCards){const box=importNode('article',null,'import-card');box.append(importNode('h2',card.name),importNode('p',card.center+' · '+card.address,'note'));const input=importNode('input');input.type='file';input.accept='.mp3,.wav,.m4a';input.multiple=true;input.hidden=true;input.onchange=()=>{addImportFiles(card,input.files);input.value='';};box.append(input);card.files.forEach((file,index)=>{const row=importNode('div',null,'import-file');const remove=importNode('button','×');remove.setAttribute('aria-label','Убрать '+file.name);remove.onclick=()=>{card.files.splice(index,1);renderImportCards();};row.append(importNode('span',file.name),remove);box.append(row);});const drop=importNode('button',card.files.length?'+ Добавить записи':'＋ Перетащите аудио или выберите файлы','drop-button');drop.onclick=()=>input.click();box.append(drop);box.ondragover=e=>{e.preventDefault();box.classList.add('drag-over');};box.ondragleave=()=>box.classList.remove('drag-over');box.ondrop=e=>{e.preventDefault();box.classList.remove('drag-over');addImportFiles(card,e.dataTransfer.files);};host.append(box);} $i('start-import').disabled=!importCards.some(c=>c.files.length);}
+ function addImportFiles(card,files){let rejected=0;for(const file of files){if(!/\.(mp3|wav|m4a)$/i.test(file.name)){rejected++;continue;}if(!card.files.some(f=>f.name===file.name&&f.size===file.size&&f.lastModified===file.lastModified))card.files.push(file);} $i('import-feedback').textContent=rejected?'Поддерживаются только MP3, WAV и M4A. Отклонено: '+rejected:'';renderImportCards();}
+ function durationOf(file){return new Promise((resolve,reject)=>{const audio=new Audio();const url=URL.createObjectURL(file);const timer=setTimeout(()=>finish(false),10000);function finish(ok){clearTimeout(timer);audio.onloadedmetadata=null;audio.onerror=null;const duration=audio.duration;audio.removeAttribute('src');audio.load();URL.revokeObjectURL(url);ok&&Number.isFinite(duration)&&duration>0?resolve(duration):reject(new Error('Аудио не удалось прочитать'));}audio.preload='metadata';audio.onloadedmetadata=()=>finish(true);audio.onerror=()=>finish(false);audio.src=url;});}
+ function renderImportJobs(){const body=$i('import-rows');body.replaceChildren();importJobs.forEach(job=>{const row=importNode('tr');row.append(importNode('td',job.name),importNode('td',job.file.name),importNode('td',job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—'),importNode('td',job.status));const action=importNode('td');if(job.error){const retry=importNode('button','↻');retry.title='Повторить обработку';retry.setAttribute('aria-label','Повторить '+job.file.name);retry.disabled=importRunning;retry.onclick=()=>runImport([job]);action.append(retry);}row.append(action);body.append(row);});const total=importJobs.length;const done=importJobs.filter(j=>j.done).length;const percent=total?Math.round(importJobs.reduce((n,j)=>n+j.progress,0)/total):0;const floating=$i('import-float');floating.hidden=!total;floating.style.setProperty('--progress',percent+'%');floating.classList.toggle('busy',importRunning);floating.textContent=importRunning?'Обработка · '+percent+'%':done===total?'Готово · Просмотреть':'Есть ошибки · Просмотреть';}
+ function logImport(title,detail){importLog.unshift({title,detail,time:new Date().toLocaleString('ru-RU')});$i('import-logs').replaceChildren(...importLog.map(log=>{const row=importNode('article');row.append(importNode('strong',log.title),importNode('small',log.time+' · '+log.detail));return row;}));}
+ const pauseImport=()=>new Promise(resolve=>setTimeout(resolve,800));
+ async function runImport(jobs){if(importRunning)return;importRunning=true;const batch=++batchNumber;$i('new-import').disabled=true;renderImportJobs();let committed=0;for(const job of jobs){job.error=false;job.progress=0;try{for(const [status,progress] of [['Загрузка',10],['В очереди',20],['Подготовка аудио',35],['Распознавание',55],['Анализ',75]]){job.status=status;job.progress=progress;renderImportJobs();if(status==='Подготовка аудио')job.duration=await durationOf(job.file);await pauseImport();}job.done=true;job.status='Готово';job.progress=100;committed++;logImport('Запись добавлена (демо)',job.name+' · '+job.file.name);appendImportedCall(job);}catch(error){job.status='Ошибка · запись не добавлена';job.error=true;job.progress=0;logImport('Ошибка импорта',job.name+' · '+job.file.name+' · '+error.message);}renderImportJobs();}logImport('Условный бекап · загрузка №'+batch,'Завершено записей: '+committed+'. Физическая копия в макете не создаётся.');const history=document.querySelector('[data-screen="history"] .structured-list');history.replaceChildren(...importLog.filter(l=>l.title.startsWith('Условный бекап')).map(l=>{const row=importNode('div',null,'structured-row');row.append(importNode('h2',l.title),importNode('p',l.time+' · '+l.detail,'meta'));return row;}));importRunning=false;$i('new-import').disabled=false;renderImportJobs();}
+ function appendImportedCall(job){
+const id='import-'+Date.now()+'-'+journalRecords.length;
+const article=document.createElement('article');article.dataset.call=id;article.hidden=true;
+const heading=document.createElement('h1');heading.textContent=job.name;
+const meta=document.createElement('p');meta.className='meta';meta.textContent=job.address;
+const note=document.createElement('p');note.className='note';note.textContent='Демонстрационная обработка завершена. Расшифровка и анализ ИИ не выполнялись.';
+article.append(heading,meta,note);callScreen.append(article);
+registerCall(article,{id,name:job.name,title:job.file.name,duration:Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'),date:new Date().toLocaleString('ru-RU'),check:'Не проверено',outcome:'Не определён',file:job.file});
+const pane=document.querySelector('[data-side="calls"]');if(!pane)return;const row=importNode('button',null,'sub');row.type='button';row.append(importNode('span',job.name,'name'),importNode('span',job.address,'center-address'));row.onclick=()=>{show('calls');current=id;callDetail=true;applyList();};pane.append(row);applyList();}
+ $i('start-import').onclick=()=>{if(importRunning)return;const jobs=importCards.flatMap(card=>card.files.map(file=>({name:card.name,address:card.address,file,regulation:regulations.find(r=>r.id===currentRegulation)?{...regulations.find(r=>r.id===currentRegulation)}:null,status:'В очереди',progress:0,done:false,error:false})));if(!jobs.length)return;importJobs.push(...jobs);importCards.forEach(c=>c.files=[]);$i('import-draft').hidden=true;$i('import-progress').hidden=false;runImport(jobs);};
+ $i('new-import').onclick=()=>{$i('import-draft').hidden=false;$i('import-progress').hidden=true;renderImportCards();};
+ $i('import-float').onclick=()=>{show('import');$i('import-draft').hidden=true;$i('import-progress').hidden=false;};
+ renderImportPeople();
+
+ const centerDialog=document.getElementById('center-dialog');
+ document.getElementById('open-center').onclick=()=>centerDialog.showModal();
+ document.getElementById('close-center').onclick=()=>centerDialog.close();
+ document.getElementById('cancel-center').onclick=()=>centerDialog.close();
+ centerDialog.addEventListener('click',event=>{if(event.target===centerDialog){const rect=centerDialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)centerDialog.close();}});
+
+const callScreen=document.querySelector('[data-screen="calls"]'),journalRecords=[];
+const journal=document.createElement('div');journal.className='call-journal';journal.innerHTML='<h1>Звонки</h1><p class="note">Учебные записи и результаты проверки</p><div class="call-table-scroll"><table class="call-table"><thead><tr><th>ФИО оператора</th><th>Название</th><th>Длительность</th><th>Дата добавления</th><th>Мягкий регламент</th><th>Статус клиента</th><th></th></tr></thead><tbody></tbody></table></div>';callScreen.prepend(journal);
+const back=document.createElement('button');back.className='call-back';back.textContent='← Все звонки';journal.after(back);back.onclick=()=>{callDetail=false;applyList();};
+function registerCall(article,r){ensurePageArt(article.querySelector('h1'),'calls');journalRecords.push(r);const tr=document.createElement('tr');r.row=tr;for(const v of [r.name,r.title,r.duration,r.date,r.check,r.outcome]){const td=document.createElement('td');td.textContent=v;tr.append(td);}const td=document.createElement('td'),b=document.createElement('button');b.textContent='Подробнее →';b.onclick=()=>{current=r.id;callDetail=true;applyList();};td.append(b);tr.append(td);journal.querySelector('tbody').append(tr);
+const facts=document.createElement('p');facts.className='call-facts';facts.textContent=[r.title,r.duration,r.date,r.check,r.outcome].join(' · ');article.querySelector('h1').after(facts);
+if(r.file){const audio=document.createElement('audio');audio.controls=true;audio.className='call-audio';audio.src=URL.createObjectURL(r.file);facts.after(audio);}else{const note=document.createElement('p');note.className='note';note.textContent='Аудиофайл учебной записи не приложен.';facts.after(note);}
+article.querySelectorAll('h2').forEach(h=>{if(h.textContent==='Реплики')h.textContent='Расшифровка';if(h.textContent==='Исход')h.textContent='Анализ ИИ · исход';});
+}
+document.querySelectorAll('[data-call]').forEach((a,i)=>{const id=a.dataset.call;registerCall(a,{id,name:a.querySelector('h1').textContent,title:'Звонок '+(i+1)+'.mp3',duration:a.querySelector('.clock')?.dataset.total||'—',date:'27.11.2026',check:id==='morozova'?'В обработке':id==='petrov'?'Недостаточно данных':'Проверено',outcome:id==='ibragimova'?'Согласие':id==='sokolova'?'Отказ · конкурент':id==='volkov'?'Отложил решение':'Не определён'});});
+const baseApplyList=applyList;applyList=function(){baseApplyList();journal.hidden=callDetail;back.hidden=!callDetail;const q=document.getElementById('q').value.trim().toLowerCase(),old=document.getElementById('date-old').getAttribute('aria-pressed')==='true';journalRecords.forEach(r=>{const source=document.querySelector('[data-open="'+r.id+'"]');r.row.hidden=old||(q&&!r.name.toLowerCase().includes(q))||!!(bucket&&(!source||!source.dataset.bucket.split(' ').includes(bucket)));});};applyList();
+
+ let regulations=[];let currentRegulation='';
+ try {const saved=JSON.parse(localStorage.getItem('sky-regulations')||'{}');regulations=Array.isArray(saved.items)?saved.items:[];currentRegulation=saved.current||'';}catch{}
+ function saveRegulations(){try{localStorage.setItem('sky-regulations',JSON.stringify({items:regulations,current:currentRegulation}));}catch{document.getElementById('regulation-status').textContent='Не удалось сохранить библиотеку в браузере.';}}
+ function renderRegulations(){const select=document.getElementById('current-regulation');select.replaceChildren(new Option('Не выбран',''));regulations.forEach(item=>{const option=new Option(item.name+(item.ready?'':' · требуется извлечение текста'),item.id);option.disabled=!item.ready;select.add(option);});if(!regulations.some(item=>item.id===currentRegulation&&item.ready))currentRegulation='';select.value=currentRegulation;const list=document.getElementById('regulation-list');list.replaceChildren();regulations.forEach(item=>{const row=document.createElement('div');row.className='regulation-entry';const text=document.createElement('div');const title=document.createElement('strong');title.textContent=item.name;const status=document.createElement('small');status.textContent=item.ready?'Текст загружен · мягкая проверка': 'Файл принят · требуется конвертация / OCR';text.append(title,status);const remove=document.createElement('button');remove.textContent='Удалить';remove.onclick=()=>{regulations=regulations.filter(r=>r.id!==item.id);renderRegulations();saveRegulations();};row.append(text,remove);list.append(row);});const current=regulations.find(item=>item.id===currentRegulation);document.getElementById('regulation-text').textContent=current?.text||'Выберите регламент с извлечённым текстом.';document.getElementById('regulation-status').textContent=current?'Выбран: '+current.name+'. Нейросетевой анализ в макете не подключён.':'Выберите текущий регламент. Для документов без конвертера можно загрузить экспорт в TXT.';}
+ document.getElementById('upload-regulation').onclick=()=>document.getElementById('regulation-files').click();
+ document.getElementById('regulation-files').onchange=async event=>{for(const file of event.target.files){if(file.size>10*1024*1024){document.getElementById('regulation-status').textContent='Файл превышает 10 МБ: '+file.name;continue;}const plain=/\.(txt|md|csv|tsv|json|xml|html?|log)$/i.test(file.name);let text='';if(plain){try{text=await file.text();if(/\.html?$/i.test(file.name)){const doc=new DOMParser().parseFromString(text,'text/html');doc.querySelectorAll('script,style').forEach(el=>el.remove());text=doc.body.textContent||'';}}catch{}}const item={id:crypto.randomUUID(),name:file.name,text,ready:!!text.trim()};regulations.push(item);if(!currentRegulation&&item.ready)currentRegulation=item.id;}event.target.value='';renderRegulations();saveRegulations();};
+ document.getElementById('current-regulation').onchange=event=>{currentRegulation=event.target.value;renderRegulations();saveRegulations();};renderRegulations();
+
+function ensurePageArt(heading,kind){
+ if(heading.closest('.illustrated-heading'))return;
+ const wrapper=document.createElement('div');wrapper.className='illustrated-heading';heading.before(wrapper);
+ const art=document.createElement('div');art.className='page-art';art.setAttribute('aria-hidden','true');
+ const paths=kind==='logs'?'<rect x="27" y="18" width="44" height="56" rx="6"/><path d="M37 33h24M37 45h24M37 57h15"/>':'<path d="M27 43v-8a21 21 0 0 1 42 0v8"/><rect x="23" y="38" width="10" height="19" rx="5"/><rect x="63" y="38" width="10" height="19" rx="5"/><path d="M68 57v5a8 8 0 0 1-8 8h-9"/>';
+ art.innerHTML='<svg viewBox="0 0 98 90" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="49" cy="45" r="39" fill="var(--page-art-wash)"/><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+paths+'</g><circle cx="81" cy="16" r="4" fill="var(--page-art-accent)"/></svg>';
+ wrapper.append(art,heading);
+}
+document.querySelectorAll('[data-screen]').forEach(screen=>screen.querySelectorAll('h1').forEach(h=>ensurePageArt(h,screen.dataset.screen)));
+
+const library=document.querySelector('.regulation-library');
+
+
+</script>
+<script src="assets/product.js"></script><script src="assets/connections.js"></script></body>
+</html>
