@@ -49,9 +49,29 @@ public sealed class JobStore
     }
     public List<Job> List(){
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM jobs ORDER BY rowid DESC";
-        using var reader=cmd.ExecuteReader();var result=new List<Job>();while(reader.Read())result.Add(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);return result;
+        using var reader=cmd.ExecuteReader();var result=new List<Job>();while(reader.Read())result.Add(WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(0))!));return result;
     }
-    public Job Get(string? id)=>List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+    public Job Get(string? id){
+        if(string.IsNullOrWhiteSpace(id))throw new InvalidOperationException("Запись не найдена.");
+        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM jobs WHERE id=$id";cmd.Parameters.AddWithValue("$id",id);
+        var payload=cmd.ExecuteScalar() as string;if(string.IsNullOrEmpty(payload))throw new InvalidOperationException("Запись не найдена.");
+        return WithoutSecrets(JsonSerializer.Deserialize<Job>(payload)!);
+    }
+    private sealed record JobSlice(string id,string person,string title,double duration,string callDate,string created,string state,string file,string analysis,string review,string operatorId,string error);
+    List<JobSlice> Slices(){
+        using var db=Open();using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT json_extract(payload,'$.id'),json_extract(payload,'$.person'),json_extract(payload,'$.title'),json_extract(payload,'$.duration'),json_extract(payload,'$.callDate'),json_extract(payload,'$.created'),json_extract(payload,'$.state'),json_extract(payload,'$.file'),json_extract(payload,'$.analysis'),json_extract(payload,'$.review'),json_extract(payload,'$.operatorId'),json_extract(payload,'$.error') FROM jobs ORDER BY rowid DESC";
+        using var reader=cmd.ExecuteReader();var result=new List<JobSlice>();
+        while(reader.Read())result.Add(new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11)));
+        return result;
+    }
+    static Job WithoutSecrets(Job job)=>job with{audio=job.audio with{secret=""},dialog=job.dialog with{secret=""}};
+    static string ReadText(SqliteDataReader reader,int index)=>reader.IsDBNull(index)?"":reader.GetString(index);
+    static double ReadNumber(SqliteDataReader reader,int index){
+        if(reader.IsDBNull(index))return 0;
+        var value=reader.GetValue(index);
+        return value switch{double number=>number,float number=>number,long number=>number,int number=>number,string text when double.TryParse(text,System.Globalization.CultureInfo.InvariantCulture,out var number)=>number,_=>0};
+    }
     public JobPage Page(JsonElement query){
         var page=query.TryGetProperty("page",out var pageNode)&&pageNode.TryGetInt32(out var pageValue)?pageValue:1;
         var size=query.TryGetProperty("pageSize",out var sizeNode)&&sizeNode.TryGetInt32(out var sizeValue)?sizeValue:50;
@@ -59,8 +79,8 @@ public sealed class JobStore
         var from=Text(query,"from");var to=Text(query,"to");var person=Text(query,"person");var topic=Text(query,"topic");var bucket=Text(query,"bucket");var search=Text(query,"query").ToLowerInvariant();
         var violation=query.TryGetProperty("violation",out var violationNode)&&violationNode.ValueKind==JsonValueKind.True;
         var inverted=from.Length>0&&to.Length>0&&string.CompareOrdinal(from,to)>0;
-        var all=List();
-        var operators=new List<string>();var topics=new List<string>();var matched=new List<Job>();var stats=new List<CallStat>();
+        var all=Slices();
+        var operators=new List<string>();var topics=new List<string>();var matched=new List<JobSlice>();var stats=new List<CallStat>();
         var ready=0;var listen=0;var errors=0;var conflicts=0;
         foreach(var job in all){
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
@@ -70,9 +90,9 @@ public sealed class JobStore
             if(jobTopic.Length>0&&!topics.Contains(jobTopic))topics.Add(jobTopic);
             if(job.state=="ready")ready++;else if(job.state is "queued" or "transcribing" or "analyzing")listen++;else if(job.state is "error" or "cancelled" or "interrupted")errors++;
             var conflict=ConflictOf(reviewRoot,analysisRoot);if(conflict)conflicts++;
-            stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job),job.state!="ready",FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??"Недостаточно данных",Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));
+            stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job.callDate,job.created),job.state!="ready",FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??"Недостаточно данных",Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));
             if(inverted)continue;
-            var day=Day(job);
+            var day=Day(job.callDate,job.created);
             if(from.Length>0&&string.CompareOrdinal(day,from)<0)continue;
             if(to.Length>0&&string.CompareOrdinal(day,to)>0)continue;
             if(person.Length>0&&jobPerson!=person)continue;
@@ -97,8 +117,8 @@ public sealed class JobStore
     static string StringOf(JsonElement root,string name)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(name,out var node)&&node.ValueKind==JsonValueKind.String?node.GetString()??"":"";
     static string? FirstText(JsonElement root,string name){var value=StringOf(root,name);return value.Length>0?value:null;}
     static string Brief(string? value){if(string.IsNullOrEmpty(value))return "";return value.Length<=400?value:value[..400]+"…";}
-    static string Day(Job job){var source=job.callDate.Length>0?job.callDate:job.created;var match=System.Text.RegularExpressions.Regex.Match(source??"",@"^(\d{4}-\d{2}-\d{2})");return match.Success?match.Groups[1].Value:"";}
-    static string StatDate(Job job){var source=job.callDate.Length>0?job.callDate:job.created??"";return source.Length>10?source[..10]:source;}
+    static string Day(string callDate,string created){var source=callDate.Length>0?callDate:created;var match=System.Text.RegularExpressions.Regex.Match(source??"",@"^(\d{4}-\d{2}-\d{2})");return match.Success?match.Groups[1].Value:"";}
+    static string StatDate(string callDate,string created){var source=callDate.Length>0?callDate:created??"";return source.Length>10?source[..10]:source;}
     static bool ConflictOf(JsonElement review,JsonElement analysis){if(review.ValueKind==JsonValueKind.Object&&review.TryGetProperty("conflict",out _))return review.TryGetProperty("conflict",out var manual)&&manual.ValueKind==JsonValueKind.True;return analysis.ValueKind==JsonValueKind.Object&&analysis.TryGetProperty("conflict",out var model)&&model.ValueKind==JsonValueKind.True;}
     static bool Violation(JsonElement analysis,JsonElement review){
         if(analysis.ValueKind!=JsonValueKind.Object||!analysis.TryGetProperty("checks",out var checks)||checks.ValueKind!=JsonValueKind.Array)return false;
@@ -174,6 +194,7 @@ public sealed class JobStore
         var person=member.name;var regulation=document.text;
         var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
         return await Task.Run(async()=>{
+            RememberHashes();
             var known=List().Where(j=>j.contentHash.Length>0).GroupBy(j=>j.contentHash).ToDictionary(g=>g.Key,g=>(g.First().title,g.First().created));
             var planned=new List<(string source,string hash,double duration)>();
             for(var i=0;i<files.Count;i++){
@@ -210,6 +231,18 @@ public sealed class JobStore
             var skipped=files.Count-copied.Count;
             return new ImportResult(skipped>0?$"Файлы сохранены и поставлены в очередь. Повторные пропущены: {skipped}.":"Файлы сохранены и поставлены в очередь.",copied.Count);
         });
+    }
+    void RememberHashes(){
+        foreach(var job in List()){
+            if(job.contentHash.Length>0)continue;
+            var stored=Path.GetFileName(job.file??"");
+            if(stored.Length==0||stored!=job.file)continue;
+            var path=Path.Combine(AudioDirectory,stored);
+            if(!File.Exists(path))continue;
+            string hash;try{using var stream=File.OpenRead(path);hash=Convert.ToHexString(SHA256.HashData(stream));}catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}
+            using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="UPDATE jobs SET payload=json_set(payload,'$.contentHash',$hash) WHERE id=$id";
+            cmd.Parameters.AddWithValue("$hash",hash);cmd.Parameters.AddWithValue("$id",job.id);cmd.ExecuteNonQuery();
+        }
     }
     static string ExternalId(JsonElement input){
         var value=input.TryGetProperty("externalId",out var node)?node.GetString()?.Trim()??"":"";
@@ -260,7 +293,7 @@ public sealed class JobStore
     }
     public object Versions(string id){
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,payload,created FROM versions WHERE jobId=$id ORDER BY id DESC";cmd.Parameters.AddWithValue("$id",id);
-        using var reader=cmd.ExecuteReader();var result=new List<object>();while(reader.Read())result.Add(new{versionId=reader.GetInt64(0).ToString(),job=JsonSerializer.Deserialize<Job>(reader.GetString(1)),created=reader.GetString(2)});return result;
+        using var reader=cmd.ExecuteReader();var result=new List<object>();while(reader.Read())result.Add(new{versionId=reader.GetInt64(0).ToString(),job=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(1))!),created=reader.GetString(2)});return result;
     }
     public void Correct(string id,string outcome,string reason)=>Correct(id,outcome,reason,null);
     public void Correct(string id,string outcome,string reason,bool? conflict){
@@ -334,7 +367,7 @@ public sealed class JobStore
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};
         if(picker.ShowDialog()!=true)return new{cancelled=true};
-        File.WriteAllText(picker.FileName,JsonSerializer.Serialize(List(),new JsonSerializerOptions{WriteIndented=true}));
+        File.WriteAllText(picker.FileName,JsonSerializer.Serialize(List().Select(WithoutSecrets),new JsonSerializerOptions{WriteIndented=true}));
         RecordActivity("JSON",null,null);
         return new{message="Результаты экспортированы."};
     }
@@ -343,7 +376,7 @@ public sealed class JobStore
         var result=new List<ReportVersion>();
         using var db=Open();using var transaction=db.BeginTransaction(deferred:true);
         var jobs=new List<Job>();
-        using(var query=db.CreateCommand()){query.Transaction=transaction;query.CommandText="SELECT payload FROM jobs ORDER BY rowid DESC";using var reader=query.ExecuteReader();while(reader.Read()){token.ThrowIfCancellationRequested();var job=JsonSerializer.Deserialize<Job>(reader.GetString(0))!;if(ids==null||ids.Contains(job.id))jobs.Add(job);}}
+        using(var query=db.CreateCommand()){query.Transaction=transaction;query.CommandText="SELECT payload FROM jobs ORDER BY rowid DESC";using var reader=query.ExecuteReader();while(reader.Read()){token.ThrowIfCancellationRequested();var job=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);if(ids==null||ids.Contains(job.id))jobs.Add(job);}}
         if(ids!=null&&ids.Distinct().Count()!=jobs.Count)throw new InvalidOperationException("Часть выбранных звонков уже отсутствует. Обновите список перед экспортом.");
         foreach(var job in jobs){
             token.ThrowIfCancellationRequested();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
@@ -351,7 +384,7 @@ public sealed class JobStore
             cmd.CommandText=historical==null?"SELECT id,payload,created FROM versions WHERE jobId=$job ORDER BY id DESC LIMIT 1":"SELECT id,payload,created FROM versions WHERE jobId=$job AND id=$version";
             cmd.Parameters.AddWithValue("$job",job.id);if(historical!=null)cmd.Parameters.AddWithValue("$version",historical);
             using var reader=cmd.ExecuteReader();
-            if(reader.Read()){var snapshot=JsonSerializer.Deserialize<Job>(reader.GetString(1))!;result.Add(new(snapshot with{duration=job.duration>0?job.duration:snapshot.duration},reader.GetInt64(0).ToString(),reader.GetString(2)));}
+            if(reader.Read()){var snapshot=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(1))!);result.Add(new(snapshot with{duration=job.duration>0?job.duration:snapshot.duration},reader.GetInt64(0).ToString(),reader.GetString(2)));}
             else if(historical!=null)throw new InvalidOperationException("Выбранная версия анализа не найдена.");
             else result.Add(new(job,"",""));
         }

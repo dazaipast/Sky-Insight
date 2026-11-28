@@ -9,7 +9,7 @@ using ClosedXML.Excel;
 using SkyInsight;
 var folder=Path.Combine(Path.GetTempPath(),"sky-report-"+Guid.NewGuid());Directory.CreateDirectory(folder);
 var connection=new Connection("synthetic","Test","local","dialog","http://localhost:8080/v1","test","","",true,true,true);
-var analysis=JsonSerializer.Serialize(new{summary=new string('я',40000),outcome="Клиент ушёл",reason="Причина",conflict=true,outcomeEvidence=new[]{new{quote="Цитата клиента",speaker="клиент",startSeconds=80}},checks=new object[]{
+var analysis=JsonSerializer.Serialize(new{summary=new string('я',40000),outcome="Клиент ушёл",reason="Причина",conflict=true,coverage=new{assessed=1,unverifiable=2,notApplicable=0,requiresReview=0},outcomeEvidence=new[]{new{quote="Цитата клиента",speaker="клиент",startSeconds=80}},checks=new object[]{
  new{id="c1",requirement="Требование",requirementType="обязательное",regulationQuote="Оператор представляется",completeness="выполнено полностью",correctness="не проверено",explanation="Подтверждено",evidence=new[]{new{quote="Первая цитата",speaker="оператор",startSeconds=12},new{quote="Вторая цитата",speaker="оператор",startSeconds=18}}},
  new{id="c2",requirement="Рекомендация",requirementType="рекомендация",regulationQuote="Желательно",completeness="выполнено полностью",correctness="не проверено",explanation="Не обязательно",evidence=Array.Empty<object>()}
  }});
@@ -20,6 +20,8 @@ ReportWriter.Write(file,new[]{new ReportVersion(job,"42","2026-11-28T10:10:00+03
 using(var book=new XLWorkbook(file)){
  if(!new[]{"Звонки","Проверки","Доказательства","Сведения","Полные тексты"}.All(n=>book.Worksheets.Any(s=>s.Name==n)))throw new Exception("Missing sheets");
  if(book.Worksheet("Звонки").Cell(2,11).GetValue<int>()!=1)throw new Exception("Recommendation counted as mandatory");
+ int Named(string title){var sheet=book.Worksheet("Звонки");for(int i=1;i<=sheet.Row(1).LastCellUsed()!.Address.ColumnNumber;i++)if(sheet.Cell(1,i).GetString()==title)return i;throw new Exception("Missing column "+title);}
+ if(book.Worksheet("Звонки").Cell(2,Named("Оценено обязательных")).GetValue<int>()!=1||book.Worksheet("Звонки").Cell(2,Named("Непроверяемые обязательные")).GetValue<int>()!=2)throw new Exception("Coverage columns lost the assessed and unverifiable counts");
  if(book.Worksheet("Проверки").LastRowUsed()!.RowNumber()!=3)throw new Exception("Checks lost");
  if(book.Worksheet("Доказательства").LastRowUsed()!.RowNumber()!=4)throw new Exception("Multiple evidence lost");
  if(book.Worksheet("Звонки").Cell(2,4).HasFormula||book.Worksheet("Звонки").Cell(2,4).GetString()!=job.person)throw new Exception("Formula injection");

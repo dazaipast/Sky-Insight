@@ -216,6 +216,14 @@
  function jobWhen(job){const match=/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(String(job.callDate||job.created||''));if(!match)return '—';return match[4]?match[3]+'.'+match[2]+'.'+match[1]+', '+match[4]+':'+match[5]:match[3]+'.'+match[2]+'.'+match[1];}
  function jobTopic(job){const topic=readJson(job.analysis).topic;return typeof topic==='string'?topic:'';}
  function listOutcome(job){const review=readJson(job.review);if(typeof review.outcome==='string'&&review.outcome)return review.outcome;const analysis=readJson(job.analysis);return typeof analysis.outcome==='string'&&analysis.outcome?analysis.outcome:'Не определён';}
+ function coverageOf(result){
+  const stored=result&&result.coverage;
+  if(stored&&[stored.assessed,stored.unverifiable,stored.notApplicable,stored.requiresReview].every(value=>Number.isFinite(value)))return stored;
+  const checks=Array.isArray(result?.checks)?result.checks.filter(check=>!check?.requirementType||check.requirementType==='обязательное'):[];
+  if(!checks.length)return null;
+  const status=check=>check.completeness||check.status||'';
+  return {assessed:checks.filter(check=>status(check)&&!['недостаточно данных','не применимо','требует проверки'].includes(status(check))).length,unverifiable:checks.filter(check=>status(check)==='недостаточно данных').length,notApplicable:checks.filter(check=>status(check)==='не применимо').length,requiresReview:checks.filter(check=>status(check)==='требует проверки').length};
+ }
  function hasViolation(job){const checks=readJson(job.analysis).checks;const manual=readJson(job.review).checks||{};return Array.isArray(checks)&&checks.some(check=>{if(!check||check.requirementType!=='обязательное')return false;const corrected=manual[check.id]&&manual[check.id].correctness;return (typeof corrected==='string'?corrected:check.correctness)==='обнаружено несоответствие';});}
  function cardStamp(job){return [job.state,job.transcript,job.analysis,job.review,job.error,job.title,job.person,job.callDate,job.externalId].join('\u0001');}
  function reviewDraft(){const form=detailPanel.querySelector('form.call-review');if(!form||!detail)return null;return {id:detail.id,outcome:form.elements.outcome.value,reason:form.elements.reason.value,wanted:form.dataset.conflictWanted==='1'};}
@@ -241,8 +249,11 @@
    right.append(node('h3',result.outcome),node('p',modelAssessment(result),'model-assessment'),node('p',result.summary||result.reason||''));
    addEvidence(right,result.outcomeEvidence);
    if(effectiveConflict(job)){right.append(node('strong','Уход к конкуренту'));addEvidence(right,result.conflictEvidence);}
-   if(result.coverage&&result.coverage.assessed===0)right.append(node('p','Оценка не сформирована: нет оценённых обязательных пунктов.','analysis-warning'));
-   if(result.coverage)right.append(node('p','Оценено: '+result.coverage.assessed+' · Непроверяемых: '+result.coverage.unverifiable+' · Не применимо: '+result.coverage.notApplicable+' · Требует проверки: '+result.coverage.requiresReview,'coverage-summary'));
+   let segments=[];try{segments=JSON.parse(job.segments||'[]');}catch{}
+   const defects=(Array.isArray(segments)?segments:[]).filter(item=>item&&String(item.defect||'').trim());
+   if(defects.length){const note=node('div',undefined,'coverage-summary');note.append(node('strong','Технические замечания'),node('p','Эти интервалы не снижают оценку и не считаются нарушением.','note'));defects.forEach(item=>{const at=Number.isFinite(item.startSeconds)?Math.floor(item.startSeconds/60)+':'+String(Math.floor(item.startSeconds%60)).padStart(2,'0')+' · ':'';note.append(node('p',at+item.defect));});right.append(note);}
+   const coverage=coverageOf(result);
+   if(coverage){if(coverage.assessed===0)right.append(node('p','Оценка не сформирована: нет оценённых обязательных пунктов.','analysis-warning'));right.append(node('p','Оценено: '+coverage.assessed+' · Непроверяемых: '+coverage.unverifiable+' · Не применимо: '+coverage.notApplicable+' · Требует проверки: '+coverage.requiresReview,'coverage-summary'));}
    for(const warning of result.warnings||[])right.append(node('p',warning,'analysis-warning'));
    for(const check of result.checks||[]){
     const row=node('div',undefined,'line');row.append(node('strong',String(check.requirement||'')),node('p',(check.requirementType||'Требование')+' · Полнота: '+(check.completeness||check.status||'не проверено')),node('p','Корректность: '+(check.correctness||'не проверено'),'note'));

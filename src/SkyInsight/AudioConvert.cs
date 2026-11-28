@@ -55,7 +55,8 @@ public static class AudioConvert
         {
             var output=Path.Combine(Path.GetDirectoryName(source)??".",Path.GetFileNameWithoutExtension(source)+".prepared.wav");
             var executable=ResolveExecutable();
-            var start=new ProcessStartInfo(executable,"-y -i \""+source+"\" -acodec pcm_s16le -ar 16000 -ac 1 \""+output+"\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+            var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-y","-i",source,"-acodec","pcm_s16le","-ar","16000","-ac","1",output})start.ArgumentList.Add(arg);
             var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
             child=process;
             using var registration=token.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}});
