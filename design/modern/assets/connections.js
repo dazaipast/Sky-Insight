@@ -18,7 +18,7 @@
  ['local','Локальный сервер',['audio','dialog'],'http://127.0.0.1:8080/v1','whisper-large-v3','Ключ, если нужен','Whisper, Parakeet — через сервер audio/transcriptions; Qwen и другие LLM — chat/completions. Само приложение модели не устанавливает.'],
  ['compatible','Совместимый сервер',['audio','dialog'],'https://your-server.example/v1','model-id','API-ключ','Отдельно проверяются Chat Completions и multipart audio/transcriptions.']
  ];
- let pool=[],jobs=[],sequence=0,editing=null,detail=null;const durationPending=new Set();const selectedJobIds=new Set();
+ let pool=[],jobs=[],sequence=0,editing=null,detail=null,bucket='',filterBar=null;const durationPending=new Set();const selectedJobIds=new Set();
  const pending=new Map();
  const request=(action,payload={})=>{
   if(!native)return Promise.reject(new Error('Эта операция доступна в Windows-приложении.'));
@@ -146,7 +146,14 @@
   regulationPool.forEach(r=>{
     const row=node('article',undefined,'saved-connection'),info=node('div');info.append(node('h3',r.name+' · версия '+r.version),node('p',new Date(r.created).toLocaleString('ru-RU')+(r.archived?' · В архиве':''),'note'));
     const actions=node('div',undefined,'connection-row-actions');
-    actions.append(button('Посмотреть текст',()=>{const preview=document.createElement('dialog');preview.className='regulation-text-preview';preview.append(node('h2',r.name+' · версия '+r.version),node('p','SHA-256: '+r.hash,'note'),node('pre',r.text,'transcript-text'),button('Закрыть',()=>preview.close()));document.body.append(preview);preview.addEventListener('close',()=>preview.remove());preview.showModal();}));
+    actions.append(button('Посмотреть текст',()=>{
+     const preview=document.createElement('dialog');preview.className='regulation-text-preview';
+     preview.append(node('h2',r.name+' · версия '+r.version),node('p','SHA-256: '+r.hash,'note'));
+     let blocks=[];try{blocks=JSON.parse(r.blocks||'[]');}catch{}
+     if(Array.isArray(blocks))blocks.forEach(block=>{const marker=block.kind==='page'?'[страница '+block.number+']':'[абзац '+block.number+']';const item=node('article',undefined,'regulation-block');item.append(node('p',marker+' · '+block.id,'note'),node('pre',block.text||'','transcript-text'));preview.append(item);});
+     preview.append(node('h3','Текст для анализа'),node('pre',r.text,'transcript-text'),button('Закрыть',()=>preview.close()));
+     document.body.append(preview);preview.addEventListener('close',()=>preview.remove());preview.showModal();
+    }));
     if(!r.archived)actions.append(button('Архивировать',async()=>{try{await work('regulations.archive',{regulationId:r.id});await loadRegulations();}catch{}}));
     row.append(info,actions);list.append(row);
   });
@@ -159,6 +166,17 @@
   const list=node('div');list.id='native-regulations';library.append(form,list);
   form.onsubmit=async e=>{e.preventDefault();const b=form.querySelector('button');try{await work('regulations.import',{name:form.elements.title.value,encoding:form.elements.encoding.value},b);await loadRegulations();}catch{}};
   loadRegulations().catch(e=>notify(e.message,true));
+  const activity=node('section',undefined,'activity-journal');
+  activity.append(node('h2','Журнал просмотра и выгрузки'),node('p','Открытие карточки, PDF, Excel, резервная копия и восстановление. Строки нельзя изменить или удалить.','note'));
+  const activityList=node('div');activityList.id='activity-log';activity.append(activityList);
+  document.querySelector('[data-screen=storage]').append(activity);
+  loadActivity().catch(e=>notify(e.message,true));
+ }
+ async function loadActivity(){
+  const host=document.getElementById('activity-log');if(!host)return;
+  const rows=await request('jobs.activity');host.replaceChildren();
+  if(!rows.length){host.append(node('p','Записей журнала пока нет.','empty-description'));return;}
+  rows.forEach(item=>{const row=node('article',undefined,'structured-row');const parts=[new Date(item.created).toLocaleString('ru-RU'),item.actor,item.action];if(item.jobId)parts.push(item.jobId);row.append(node('p',parts.join(' · ')));host.append(row);});
  }
 
  document.getElementById('go-connections')?.addEventListener('click',()=>show('settings'));
@@ -190,12 +208,19 @@
   form.onsubmit=async e=>{e.preventDefault();try{await work('jobs.markTranscript',{jobId:job.id,roles,reason:form.elements.reason.value},form.querySelector('[type=submit]'));modal.close();await loadJobs();}catch(e){modal.querySelector('.speaker-error').textContent=e.message;}};
   modal.addEventListener('close',()=>{previewAudio.pause();previewAudio.removeAttribute('src');previewAudio.load();modal.remove();});document.body.append(modal);render();modal.showModal();
  }
- function openJob(job){
+ function readJson(text){try{const value=JSON.parse(text||'{}');return value&&typeof value==='object'?value:{};}catch{return {};}}
+ function effectiveConflict(job){const review=readJson(job.review);if(Object.prototype.hasOwnProperty.call(review,'conflict'))return review.conflict===true;return readJson(job.analysis).conflict===true;}
+ function modelAssessment(result){const conflict=result.conflict===true?'конфликт':'без конфликта';if(result.outcome==='Клиент ушёл')return 'Оценка модели: ушёл, '+conflict;return 'Оценка модели: '+(result.outcome||'Недостаточно данных')+', '+conflict;}
+ function jobDay(job){const date=new Date(job.callDate||job.created);return Number.isNaN(date.getTime())?'':date.toLocaleDateString('en-CA');}
+ function jobTopic(job){const topic=readJson(job.analysis).topic;return typeof topic==='string'?topic:'';}
+ function hasViolation(job){const checks=readJson(job.analysis).checks;return Array.isArray(checks)&&checks.some(check=>check&&check.requirementType==='обязательное'&&check.correctness==='обнаружено несоответствие');}
+ function openJob(job,options={}){
   detail=job;callDetail=true;document.querySelector('.call-journal').hidden=true;document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);document.querySelector('.call-back').hidden=true;detailPanel.replaceChildren();detailPanel.hidden=false;
+  if(options.record)request('jobs.opened',{jobId:job.id}).catch(()=>{});
   detailPanel.append(button('← Все звонки',()=>{detail=null;callDetail=false;detailPanel.hidden=true;document.querySelector('.call-journal').hidden=false;}),node('h1',job.person),node('p',job.title+' · '+new Date(job.created).toLocaleString('ru-RU'),'note'),node('p',[job.centerName,job.centerAddress].filter(Boolean).join(' · '),'note'));
   const audio=document.createElement('audio');audio.controls=true;audio.className='call-audio';audio.src='https://audio.skyinsight.example/'+encodeURIComponent(job.file);detailPanel.append(audio);if(job.callDate)detailPanel.append(node('p','Дата звонка: '+new Date(job.callDate).toLocaleString('ru-RU'),'note'));
   if(job.transcript&&!['queued','transcribing','analyzing'].includes(job.state))detailPanel.append(button('Разметить участников',()=>markSpeakers(job)));
-  const facts=node('p',stateNames[job.state]+' · '+job.audio.name+' → '+job.dialog.name,'call-facts');detailPanel.append(facts);detailPanel.append(button('Сохранить PDF',async()=>{try{await work('jobs.pdf');}catch{}}));
+  const facts=node('p',stateNames[job.state]+' · '+job.audio.name+' → '+job.dialog.name,'call-facts');detailPanel.append(facts);detailPanel.append(button('Сохранить PDF',async()=>{try{await work('jobs.pdf',{jobId:job.id});}catch{}}));
   if(job.error)detailPanel.append(node('p',job.error,'connection-notice'));
   const cols=node('div',undefined,'cols'),left=node('section'),right=node('section');left.append(node('h2','Расшифровка'),node('p',job.transcript||'Текст появится после распознавания.','transcript-text'));
   right.append(node('h2','Анализ ИИ'));
@@ -207,9 +232,9 @@
     if(Number.isFinite(item.startSeconds)){const at=item.startSeconds;const b=button(Math.floor(at/60)+':'+String(Math.floor(at%60)).padStart(2,'0')+' · '+quote,()=>{audio.currentTime=at;audio.focus();},'evidence-link');host.append(b);}
     else host.append(node('p',quote,'note'));
    }};
-   right.append(node('h3',result.outcome),node('p',result.summary||result.reason||''));
+   right.append(node('h3',result.outcome),node('p',modelAssessment(result),'model-assessment'),node('p',result.summary||result.reason||''));
    addEvidence(right,result.outcomeEvidence);
-   if(result.conflict){right.append(node('strong','Уход к конкуренту'));addEvidence(right,result.conflictEvidence);}
+   if(effectiveConflict(job)){right.append(node('strong','Уход к конкуренту'));addEvidence(right,result.conflictEvidence);}
    if(result.coverage&&result.coverage.assessed===0)right.append(node('p','Оценка не сформирована: нет оценённых обязательных пунктов.','analysis-warning'));
    if(result.coverage)right.append(node('p','Оценено: '+result.coverage.assessed+' · Непроверяемых: '+result.coverage.unverifiable+' · Не применимо: '+result.coverage.notApplicable+' · Требует проверки: '+result.coverage.requiresReview,'coverage-summary'));
    for(const warning of result.warnings||[])right.append(node('p',warning,'analysis-warning'));
@@ -246,10 +271,14 @@
   const evidence=node('details');evidence.append(node('summary','Параметры и основание обработки'),node('p',job.basis),node('p','Регламент: '+(job.regulationName||'')+' · версия '+(job.regulationVersion||'—')),node('p',job.regulation),node('p','Версия расшифровки: '+(job.transcriptVersion||1)),node('p','Модели: '+job.audio.model+' / '+job.dialog.model));detailPanel.append(evidence);
   
  if(job.state==='ready'){
-  const review=node('form',undefined,'call-review');review.innerHTML='<h2>Решение руководителя</h2><p class="note">Сохраняется отдельно от исходного ответа модели.</p><label>Исход<select name="outcome"><option>Клиент согласился</option><option>Клиент ушёл</option><option>Требует проверки</option><option>Недостаточно данных</option></select></label><label>Основание<textarea name="reason" rows="3" required placeholder="Что исправлено и на каких репликах основано"></textarea></label><button class="solid" type="submit">Сохранить правку</button>';
-  try{const model=JSON.parse(job.analysis||'{}');review.elements.outcome.value=model.outcome||'Требует проверки';}catch{}
-  if(job.review){try{const saved=JSON.parse(job.review);if(saved.outcome)review.elements.outcome.value=saved.outcome;review.elements.reason.value=saved.reason||'';}catch{}}
-  review.onsubmit=async e=>{e.preventDefault();try{await work('jobs.correct',{jobId:job.id,outcome:review.elements.outcome.value,reason:review.elements.reason.value});await loadJobs();}catch{}};detailPanel.append(review);
+  const review=node('form',undefined,'call-review');review.innerHTML='<h2>Решение руководителя</h2><p class="note">Сохраняется отдельно от исходного ответа модели.</p><label>Исход<select name="outcome"><option>Клиент согласился</option><option>Клиент ушёл</option><option>Требует проверки</option><option>Недостаточно данных</option></select></label><label class="call-filter-check">Признак конфликта<input name="conflict" type="checkbox"></label><p class="note">Признак ставится только вместе с исходом «Клиент ушёл», если клиент ушёл или собирается уйти к конкуренту. Другой отказ, пауза, недовольство и технический дефект звука признак не ставят. Основание — реплики разговора, не текст вводных фраз.</p><label>Основание<textarea name="reason" rows="3" required placeholder="Что исправлено и на каких репликах основано"></textarea></label><button class="solid" type="submit">Сохранить правку</button>';
+  const model=readJson(job.analysis),saved=readJson(job.review);
+  review.elements.outcome.value=saved.outcome||model.outcome||'Требует проверки';
+  review.elements.reason.value=saved.reason||'';
+  review.elements.conflict.checked=Object.prototype.hasOwnProperty.call(saved,'conflict')?saved.conflict===true:model.conflict===true;
+  const syncConflict=()=>{const allowed=review.elements.outcome.value==='Клиент ушёл';review.elements.conflict.disabled=!allowed;if(!allowed)review.elements.conflict.checked=false;};
+  review.elements.outcome.addEventListener('change',syncConflict);syncConflict();
+  review.onsubmit=async e=>{e.preventDefault();try{await work('jobs.correct',{jobId:job.id,outcome:review.elements.outcome.value,reason:review.elements.reason.value,conflict:review.elements.conflict.checked});await loadJobs();}catch{}};detailPanel.append(review);
  }
  if(job.transcript&&job.state!=='queued'&&job.state!=='transcribing'&&job.state!=='analyzing'){
   const action=node('div',undefined,'reanalysis-actions'),select=document.createElement('select');select.setAttribute('aria-label','Модель повторного анализа');
@@ -268,7 +297,7 @@
     const id='native-'+(job.operatorId||job.person);statsNames[id]=job.person;
     const checks=Array.isArray(analysis.checks)?analysis.checks.filter(c=>!c.requirementType||c.requirementType==='обязательное'):[];
     const count=(...values)=>checks.filter(c=>values.includes(c.status)).length;
-    return {id,date:job.created.slice(0,10),pending:job.state!=='ready',outcome:analysis.outcome||'Недостаточно данных',reason:analysis.reason||analysis.summary||'',conflict:analysis.conflict===true,done:count('выполнено полностью','выполнено','done'),partial:count('выполнено частично','частично','partial'),missing:count('не выполнено','missing'),wrong:checks.filter(c=>c.correctness==='обнаружено несоответствие').length,fixed:checks.filter(c=>c.correctness==='несоответствие исправлено').length,unknown:count('недостаточно данных','unknown')};
+    return {id,date:job.created.slice(0,10),pending:job.state!=='ready',outcome:analysis.outcome||'Недостаточно данных',reason:analysis.reason||analysis.summary||'',conflict:effectiveConflict(job),done:count('выполнено полностью','выполнено','done'),partial:count('выполнено частично','частично','partial'),missing:count('не выполнено','missing'),wrong:checks.filter(c=>c.correctness==='обнаружено несоответствие').length,fixed:checks.filter(c=>c.correctness==='несоответствие исправлено').length,unknown:count('недостаточно данных','unknown')};
   }));
   const people=document.getElementById('stats-people');people.replaceChildren();
   const all=button('Общая сводка',()=>{statsPerson='all';renderStats();},'sub');all.dataset.person='all';people.append(all);
@@ -298,35 +327,55 @@
   modal.addEventListener('cancel',e=>{if(busy){e.preventDefault();cancel.click();}});
   modal.addEventListener('close',()=>modal.remove());document.body.append(modal);update();modal.showModal();
  }
+ function fillFilterOptions(){
+  if(!filterBar)return;
+  const person=filterBar.elements.person.value,topic=filterBar.elements.topic.value;
+  filterBar.elements.person.replaceChildren(new Option('Все операторы',''));
+  [...new Set(jobs.map(job=>job.person).filter(Boolean))].forEach(name=>filterBar.elements.person.add(new Option(name,name)));
+  if([...filterBar.elements.person.options].some(option=>option.value===person))filterBar.elements.person.value=person;
+  filterBar.elements.topic.replaceChildren(new Option('Все темы',''));
+  [...new Set(jobs.map(jobTopic).filter(Boolean))].forEach(name=>filterBar.elements.topic.add(new Option(name,name)));
+  if([...filterBar.elements.topic.options].some(option=>option.value===topic))filterBar.elements.topic.value=topic;
+ }
  function applyNativeFilters(){
   const query=document.getElementById('q').value.trim().toLowerCase();
+  const from=filterBar?.elements.from.value||'',to=filterBar?.elements.to.value||'',person=filterBar?.elements.person.value||'',topic=filterBar?.elements.topic.value||'',violation=!!filterBar?.elements.violation.checked;
   document.querySelectorAll('.call-table tbody tr').forEach(row=>{
    const job=jobs.find(j=>j.id===row.dataset.jobId);if(!job)return;
-   let conflict=false;try{conflict=JSON.parse(job.analysis||'{}').conflict===true;}catch{}
-   const matches=!bucket||bucket==='ready'&&job.state==='ready'||bucket==='listen'&&['queued','transcribing','analyzing'].includes(job.state)||bucket==='conflict'&&conflict||bucket==='errors'&&['error','cancelled','interrupted'].includes(job.state);
-   row.hidden=!matches||!!query&&!row.dataset.search.includes(query);
+   const day=jobDay(job);
+   const matches=!bucket||bucket==='ready'&&job.state==='ready'||bucket==='listen'&&['queued','transcribing','analyzing'].includes(job.state)||bucket==='conflict'&&effectiveConflict(job)||bucket==='errors'&&['error','cancelled','interrupted'].includes(job.state);
+   const matchesDate=(!from||day>=from)&&(!to||day<=to),matchesPerson=!person||job.person===person,matchesTopic=!topic||jobTopic(job)===topic,matchesViolation=!violation||hasViolation(job);
+   row.hidden=!matches||!matchesDate||!matchesPerson||!matchesTopic||!matchesViolation||!!query&&!row.dataset.search.includes(query);
   });
+  const empty=document.querySelector('.call-journal>.empty-description');
+  if(empty){const rows=[...document.querySelectorAll('.call-table tbody tr')];empty.hidden=rows.length===0||rows.some(row=>!row.hidden);}
  }
  async function loadJobs(){
-  if(!native)return;jobs=await request('jobs.list');syncStatistics();
+  if(!native)return;jobs=await request('jobs.list');fillFilterOptions();syncStatistics();
   const tbody=document.querySelector('.call-table tbody');tbody.replaceChildren();
   for(const job of jobs){
    const tr=document.createElement('tr');let outcome='Не определён';if(job.analysis){try{outcome=JSON.parse(job.analysis).outcome;}catch{}}
    for(const value of [job.person,job.title,job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—',new Date(job.created).toLocaleString('ru-RU'),stateNames[job.state]||job.state,outcome])tr.append(node('td',value));
+   tr.append(node('td',effectiveConflict(job)?'Уход к конкуренту':'—'));
    if(!job.duration&&!durationPending.has(job.id)){durationPending.add(job.id);const metadata=new Audio();metadata.preload='metadata';metadata.onloadedmetadata=()=>{if(Number.isFinite(metadata.duration))request('jobs.duration',{jobId:job.id,duration:metadata.duration}).catch(()=>{});metadata.removeAttribute('src');metadata.load();};metadata.src='https://audio.skyinsight.example/'+encodeURIComponent(job.file);}
-   const td=document.createElement('td');const selection=document.createElement('input');selection.type='checkbox';selection.checked=selectedJobIds.has(job.id);selection.setAttribute('aria-label','Выбрать звонок '+job.title);selection.onchange=()=>selection.checked?selectedJobIds.add(job.id):selectedJobIds.delete(job.id);td.append(selection,button('Подробнее',()=>openJob(job)));tr.append(td);tr.dataset.jobId=job.id;tr.dataset.search=(job.person+' '+job.title).toLowerCase();tbody.append(tr);
+   const td=document.createElement('td');const selection=document.createElement('input');selection.type='checkbox';selection.checked=selectedJobIds.has(job.id);selection.setAttribute('aria-label','Выбрать звонок '+job.title);selection.onchange=()=>selection.checked?selectedJobIds.add(job.id):selectedJobIds.delete(job.id);td.append(selection,button('Подробнее',()=>openJob(job,{record:true})));tr.append(td);tr.dataset.jobId=job.id;tr.dataset.search=(job.person+' '+job.title+' '+jobTopic(job)).toLowerCase();tbody.append(tr);
   }
   document.querySelectorAll('.call-journal>.empty-description').forEach(p=>p.hidden=true);
   const caption=document.querySelector('.call-journal>.note');if(caption)caption.textContent=jobs.length?'Записей: '+jobs.length+' · локальная история':'Записей пока нет. Откройте импорт, выберите подключения и загрузите первый звонок.';
   applyNativeFilters();
-  const counts={ready:jobs.filter(j=>j.state==='ready').length,listen:jobs.filter(j=>['queued','transcribing','analyzing'].includes(j.state)).length,errors:jobs.filter(j=>['error','cancelled','interrupted'].includes(j.state)).length,conflict:jobs.filter(j=>{try{return JSON.parse(j.analysis||'{}').conflict===true;}catch{return false;}}).length};
+  const counts={ready:jobs.filter(j=>j.state==='ready').length,listen:jobs.filter(j=>['queued','transcribing','analyzing'].includes(j.state)).length,errors:jobs.filter(j=>['error','cancelled','interrupted'].includes(j.state)).length,conflict:jobs.filter(effectiveConflict).length};
   document.querySelectorAll('[data-bucket-btn]').forEach(b=>{const count=b.querySelector('.count');if(count)count.textContent=counts[b.dataset.bucketBtn]||0;});
   if(detail){const current=jobs.find(j=>j.id===detail.id);if(current)openJob(current);}
  }
  if(native){
   document.getElementById('upload').onclick=()=>show('import');
+  filterBar=node('form',undefined,'call-filters');
+  filterBar.innerHTML='<label>Дата звонка с<input name="from" type="date"></label><label>по<input name="to" type="date"></label><label>Оператор<select name="person"><option value="">Все операторы</option></select></label><label>Тема<select name="topic"><option value="">Все темы</option></select></label><label class="call-filter-check">Нарушения<input name="violation" type="checkbox"></label><button type="button" class="page-action">Сбросить фильтр</button>';
+  document.querySelector('.call-journal .note').after(filterBar);
+  filterBar.addEventListener('input',applyNativeFilters);
+  filterBar.querySelector('button').onclick=()=>{filterBar.reset();document.getElementById('q').value='';bucket='';document.querySelectorAll('[data-bucket-btn]').forEach(b=>b.setAttribute('aria-pressed','false'));applyNativeFilters();};
   document.getElementById('q').addEventListener('input',applyNativeFilters);
-  document.querySelectorAll('[data-bucket-btn]').forEach(b=>b.addEventListener('click',applyNativeFilters));
+  document.querySelectorAll('[data-bucket-btn]').forEach(b=>b.addEventListener('click',()=>{bucket=b.getAttribute('aria-pressed')==='true'?b.dataset.bucketBtn:'';applyNativeFilters();}));
   const errorFilter=button('',()=>{const selected=errorFilter.getAttribute('aria-pressed')==='true';document.querySelectorAll('[data-bucket-btn]').forEach(b=>b.setAttribute('aria-pressed','false'));bucket=selected?'':'errors';errorFilter.setAttribute('aria-pressed',String(!selected));applyNativeFilters();},'item');
   errorFilter.dataset.bucketBtn='errors';errorFilter.setAttribute('aria-pressed','false');errorFilter.append(node('span','Ошибки и отмены','name'),node('span','0','count'));
   document.querySelector('[data-bucket-btn=conflict]').after(errorFilter);
@@ -337,9 +386,9 @@
   const importSide=document.querySelector('[data-side=import]');if(importSide){importSide.replaceChildren(node('h2','Новая обработка'),node('p','1. Настройте и проверьте подключения.','note'),node('p','2. Укажите оператора и регламент.','note'),node('p','3. Выберите файлы для отправки.','note'));}
   async function loadBackups(){const backups=await request('jobs.backups');const list=document.querySelector('[data-screen=history] .structured-list');list.replaceChildren();if(!backups.length){list.append(node('p','Резервных копий базы пока нет. Создайте первую копию перед изменением данных.','empty-description'));return;}backups.forEach(item=>{const row=node('article',undefined,'structured-row');row.append(node('h2',item.name),node('p',new Date(item.created).toLocaleString('ru-RU')+' · '+Math.ceil(item.bytes/1024)+' КБ','note'));list.append(row);});}
   const originalShow=show;
-  show=function(id){detail=null;detailPanel.hidden=true;originalShow(id);if(id==='calls'){document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);loadJobs().catch(e=>notify(e.message,true));}if(id==='history')loadBackups().catch(e=>notify(e.message,true));if(id==='import'){document.getElementById('import-draft').hidden=true;document.getElementById('import-progress').hidden=true;}};
+  show=function(id){detail=null;detailPanel.hidden=true;originalShow(id);if(id==='calls'){document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);loadJobs().catch(e=>notify(e.message,true));}if(id==='history')loadBackups().catch(e=>notify(e.message,true));if(id==='storage')loadActivity().catch(e=>notify(e.message,true));if(id==='import'){document.getElementById('import-draft').hidden=true;document.getElementById('import-progress').hidden=true;}};
   const reports=document.querySelector('[data-screen=reports]');reports.querySelector('.hint').textContent='XLSX содержит текущие результаты и параметры; JSON сохраняет полный текст. PDF доступен в карточке звонка.';reports.append(button('Экспорт в Excel',()=>exportReport()));reports.append(button('Экспортировать результаты JSON',async()=>{try{await work('jobs.export');}catch{}}));
-  const history=document.querySelector('[data-screen=history]');history.querySelector('.hint').textContent='Архив содержит согласованный снимок SQLite и оригиналы аудио. Ключи не включаются.';history.append(button('Восстановить из архива',async()=>{try{await work('jobs.restore');await loadJobs();await loadBackups();}catch{}}));history.append(button('Создать резервную копию',async()=>{try{const r=await work('jobs.backup');const p=node('p',r.name+' · '+r.message,'note');history.append(p);loadBackups().catch(()=>{});}catch{}}));
+  const history=document.querySelector('[data-screen=history]');history.querySelector('.hint').textContent='Архив содержит согласованный снимок SQLite и оригиналы аудио. Ключи не включаются.';history.append(button('Восстановить из архива',async()=>{try{await work('jobs.restore');await loadJobs();await loadBackups();await loadActivity();}catch{}}));history.append(button('Создать резервную копию',async()=>{try{const r=await work('jobs.backup');const p=node('p',r.name+' · '+r.message,'note');history.append(p);loadBackups().catch(()=>{});await loadActivity();}catch{}}));
  }
  refresh().catch(e=>notify(e.message,true));loadJobs().catch(e=>notify(e.message,true));
 })();

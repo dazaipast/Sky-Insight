@@ -108,7 +108,13 @@ public partial class MainWindow : Window
             if(action=="jobs.duration"){jobs.SetDuration(root.GetProperty("jobId").GetString()!,root.GetProperty("duration").GetDouble());Reply(id,new{ok=true});return;}
             if(action=="jobs.cancel"){jobs.Cancel(root.GetProperty("jobId").GetString()!);Reply(id,new{message="Остановка запрошена. Удалённая операция может продолжиться."});return;}
             if(action=="jobs.versions"){Reply(id,jobs.Versions(root.GetProperty("jobId").GetString()!));return;}
-            if(action=="jobs.correct"){jobs.Correct(root.GetProperty("jobId").GetString()!,root.GetProperty("outcome").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Правка записана отдельно от оценки модели."});return;}
+            if(action=="jobs.correct"){
+                if(!root.TryGetProperty("conflict",out var conflictValue)||conflictValue.ValueKind is not JsonValueKind.True and not JsonValueKind.False)throw new InvalidOperationException("Неизвестный признак конфликта.");
+                jobs.Correct(root.GetProperty("jobId").GetString()!,root.GetProperty("outcome").GetString()!,root.GetProperty("reason").GetString()!,conflictValue.GetBoolean());
+                Reply(id,new{message="Правка записана отдельно от оценки модели."});return;
+            }
+            if(action=="jobs.opened"){jobs.RecordActivity("Открытие карточки",root.GetProperty("jobId").GetString(),null);Reply(id,new{ok=true});return;}
+            if(action=="jobs.activity"){Reply(id,jobs.Activity());return;}
             if(action=="jobs.correctCheck"){jobs.CorrectCheck(root.GetProperty("jobId").GetString()!,root.GetProperty("checkId").GetString()!,root.GetProperty("completeness").GetString()!,root.GetProperty("correctness").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Ручная оценка требования сохранена."});return;}
             if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}
             if(action=="jobs.reanalyze"){jobs.Reanalyze(root.GetProperty("jobId").GetString()!,root.GetProperty("dialogId").GetString()!,connections);Reply(id,new{message="Новый анализ поставлен в очередь. Расшифровка будет использована повторно."});return;}
@@ -130,6 +136,7 @@ public partial class MainWindow : Window
                 var picker=new Microsoft.Win32.SaveFileDialog{Filter="PDF|*.pdf",FileName="SkyInsight-call.pdf"};
                 if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
                 var success=await Browser.CoreWebView2.PrintToPdfAsync(picker.FileName);
+                if(success){var jobId=root.TryGetProperty("jobId",out var jobNode)&&jobNode.ValueKind==JsonValueKind.String?jobNode.GetString():null;jobs.RecordActivity("PDF",jobId,null);}
                 Reply(id,new{message=success?"PDF сохранён.":"Не удалось создать PDF."});return;
             }
             if(action=="jobs.export"){Reply(id,jobs.Export());return;}

@@ -1,6 +1,7 @@
 
 using System;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Linq;
@@ -31,6 +32,48 @@ using(var book=new XLWorkbook(file)){
 var cancelled=Path.Combine(folder,"cancelled.xlsx");using var cts=new CancellationTokenSource();cts.Cancel();
 try{ReportWriter.Write(cancelled,new[]{new ReportVersion(job,"42","")},cts.Token);throw new Exception("Cancelled export completed");}catch(OperationCanceledException){}
 if(File.Exists(cancelled)||Directory.GetFiles(folder,"*.tmp.xlsx").Length>0)throw new Exception("Partial file published");
+var removed=job with{id="conflict-removed",review=JsonSerializer.Serialize(new{outcome="Клиент ушёл",reason="Снят признак",conflict=false,checks=new{c1=new{completeness="выполнено частично",correctness="соответствует справочнику",reason="Прослушано",reviewer="Fixture",created="2026-11-28T11:00:00+03:00"}}})};
+var addedAnalysis=JsonSerializer.Serialize(new{summary="Кратко",outcome="Клиент ушёл",reason="Причина",conflict=false,checks=new object[]{new{id="c1",requirement="Требование",requirementType="обязательное",completeness="выполнено полностью",correctness="не проверено"}}});
+var added=job with{id="conflict-added",analysis=addedAnalysis,review=JsonSerializer.Serialize(new{outcome="Клиент ушёл",reason="Клиент назвал другого оператора",conflict=true})};
+var conflictFile=Path.Combine(folder,"conflict.xlsx");
+ReportWriter.Write(conflictFile,new[]{new ReportVersion(removed,"1","2026-11-28T10:10:00+03:00"),new ReportVersion(added,"2","2026-11-28T10:10:00+03:00")});
+using(var book=new XLWorkbook(conflictFile)){
+ int Column(IXLWorksheet sheet,string title){for(int i=1;i<=sheet.Row(1).LastCellUsed()!.Address.ColumnNumber;i++)if(sheet.Cell(1,i).GetString()==title)return i;throw new Exception("Missing column "+title);}
+ var calls=book.Worksheet("Звонки");var model=Column(calls,"Конфликт модели");var final=Column(calls,"Итоговый конфликт");var done=Column(calls,"Выполнено");var partial=Column(calls,"Частично");
+ if(calls.Cell(2,model).GetString()!="true"||calls.Cell(2,final).GetString()!="false")throw new Exception("Cleared conflict was not separated from the model flag");
+ if(calls.Cell(3,model).GetString()!="false"||calls.Cell(3,final).GetString()!="true")throw new Exception("Manual conflict was not exported");
+ if(calls.Cell(2,done).GetValue<int>()!=1||calls.Cell(3,done).GetValue<int>()!=1||calls.Cell(2,partial).GetValue<int>()!=0)throw new Exception("Manual conflict changed checklist counters");
+ if(!book.Worksheet("Сведения").CellsUsed().Any(cell=>cell.GetString().Contains("Правка руководителя не переписывает JSON модели.")))throw new Exception("Outcome rule missing from the info sheet");
+ if(calls.Cell(2,4).HasFormula)throw new Exception("Formula injection");
+}
+var dbFolder=Path.Combine(folder,"db");Directory.CreateDirectory(dbFolder);JobStore.DataDirectory=dbFolder;JobStore.AudioDirectory=Path.Combine(dbFolder,"Audio");
+var store=new JobStore();
+var transcript="РАСШИФРОВКА-НЕ-ДЛЯ-ЖУРНАЛА-7741";
+var seeded=new Job("review-job","test.wav","Оператор","2026-11-28T10:00:00+03:00","test.wav","ready",transcript,analysis,"",connection,connection,"Правила","Тест",review:JsonSerializer.Serialize(new{checks=new{c1=new{completeness="выполнено частично",correctness="соответствует справочнику",reason="Прослушано",reviewer="Fixture",created="2026-11-28T11:00:00+03:00"}}}));
+typeof(JobStore).GetMethod("Save",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(store,new object[]{seeded});
+store.Correct(seeded.id,"Требует проверки","Основание без признака");
+using(var review=JsonDocument.Parse(store.List().Single().review)){if(review.RootElement.TryGetProperty("conflict",out _))throw new Exception("Review without a flag invented conflict");if(review.RootElement.GetProperty("checks").GetProperty("c1").GetProperty("completeness").GetString()!="выполнено частично")throw new Exception("Outcome edit erased checks");}
+if(store.List().Single().analysis!=analysis)throw new Exception("Correct rewritten model JSON");
+try{store.Correct(seeded.id,"Клиент согласился","Нельзя сохранить",true);throw new Exception("Agreement stored with conflict");}catch(InvalidOperationException){}
+if(store.List().Single().review.Contains("Клиент согласился"))throw new Exception("Rejected conflict was saved");
+store.Correct(seeded.id,"Клиент ушёл","Клиент сказал, что заявка уже у другого оператора",true);
+using(var review=JsonDocument.Parse(store.List().Single().review)){if(!review.RootElement.GetProperty("conflict").GetBoolean())throw new Exception("Manual conflict missing");if(review.RootElement.GetProperty("checks").GetProperty("c1").GetProperty("completeness").GetString()!="выполнено частично")throw new Exception("Conflict edit erased checks");}
+if(store.List().Single().analysis!=analysis)throw new Exception("Manual conflict rewritten model JSON");
+store.Correct(seeded.id,"Клиент ушёл","Признак снят",false);
+using(var review=JsonDocument.Parse(store.List().Single().review)){if(review.RootElement.GetProperty("conflict").GetBoolean())throw new Exception("Manual conflict was not cleared");}
+try{store.Correct(seeded.id,"ушёл","Причина",false);throw new Exception("Unknown outcome accepted");}catch(InvalidOperationException){}
+store.RecordActivity("Открытие карточки",seeded.id,null);
+store.RecordActivity("PDF",seeded.id,null);
+store.RecordActivity("Excel",null,null);
+store.RecordActivity("Резервная копия",null,"SkyInsight-copy.zip");
+store.RecordActivity("Восстановление",null,null);
+var journal=store.Activity();
+if(journal.Count!=5||journal.Any(row=>row.actor!=Environment.UserName))throw new Exception("Activity actor missing");
+if(!journal.Any(row=>row.action=="Открытие карточки"&&row.jobId==seeded.id)||!journal.Any(row=>row.action=="PDF"&&row.jobId==seeded.id)||!journal.Any(row=>row.action=="Excel"&&row.jobId==null)||!journal.Any(row=>row.action=="Резервная копия")||!journal.Any(row=>row.action=="Восстановление"))throw new Exception("Activity actions missing");
+if(journal.Any(row=>(row.action+" "+row.jobId).Contains(transcript)||(row.action+" "+row.jobId).Contains("credentials.dat")))throw new Exception("Activity row leaked transcript or key");
+try{store.RecordActivity("Открытие карточки",seeded.id,new string('я',81));throw new Exception("Long activity detail accepted");}catch(InvalidOperationException){}
+try{store.RecordActivity("Открытие карточки",seeded.id,"C:\\credentials.dat");throw new Exception("Credential path accepted");}catch(InvalidOperationException){}
+if(store.Activity().Count!=journal.Count)throw new Exception("Rejected detail was stored");
 Console.WriteLine("Report: four sheets, mandatory counts, multiple evidence, typed dates/duration, formula protection, long texts and cancellation OK");
 Console.WriteLine("Report fixture: "+file);
 

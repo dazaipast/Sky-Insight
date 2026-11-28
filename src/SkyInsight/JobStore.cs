@@ -12,6 +12,7 @@ using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
 public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="");
+public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed class JobStore
 {
     public static string DataDirectory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkyInsight");
@@ -126,13 +127,16 @@ public sealed class JobStore
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,payload,created FROM versions WHERE jobId=$id ORDER BY id DESC";cmd.Parameters.AddWithValue("$id",id);
         using var reader=cmd.ExecuteReader();var result=new List<object>();while(reader.Read())result.Add(new{versionId=reader.GetInt64(0).ToString(),job=JsonSerializer.Deserialize<Job>(reader.GetString(1)),created=reader.GetString(2)});return result;
     }
-    public void Correct(string id,string outcome,string reason){
+    public void Correct(string id,string outcome,string reason)=>Correct(id,outcome,reason,null);
+    public void Correct(string id,string outcome,string reason,bool? conflict){
         var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
         if(job.state!="ready")throw new InvalidOperationException("Дождитесь завершения анализа.");
         if(string.IsNullOrWhiteSpace(reason))throw new InvalidOperationException("Укажите основание ручной правки.");
         if(!new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}.Contains(outcome))throw new InvalidOperationException("Неизвестный исход.");
+        if(conflict==true&&outcome!="Клиент ушёл")throw new InvalidOperationException("Признак конфликта сохраняется только вместе с исходом «Клиент ушёл».");
         var review=System.Text.Json.Nodes.JsonNode.Parse(job.review.Length>0?job.review:"{}")!.AsObject();
         review["outcome"]=outcome;review["reason"]=reason.Trim();review["reviewer"]=Environment.UserName;review["created"]=DateTimeOffset.Now.ToString("O");
+        if(conflict.HasValue)review["conflict"]=conflict.Value;
         Save(job with{review=review.ToJsonString()});
     }
 
@@ -205,11 +209,29 @@ public sealed class JobStore
         if(picker.ShowDialog()!=true)return new{cancelled=true};
         var file=picker.FileName;
         var count=await Task.Run(()=>{var rows=ReportRows(ids,versions,token);ReportWriter.Write(file,rows,token);return rows.Count;},token);
+        RecordActivity("Excel",ids is {Length:1}?ids[0]:null,null);
         return new{message=RecordExport("XLSX",count)?"Отчёт XLSX сохранён.":"Отчёт XLSX сохранён, но журнал экспорта недоступен."};
     }
     internal void WriteXlsx(string fileName,string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default)=>ReportWriter.Write(fileName,ReportRows(ids,versions,token),token);
 
 
+    public void RecordActivity(string action,string? jobId,string? detail){
+        if(action is not ("Открытие карточки" or "PDF" or "Excel" or "Резервная копия" or "Восстановление"))throw new InvalidOperationException("Неизвестное действие журнала.");
+        jobId=string.IsNullOrWhiteSpace(jobId)?null:jobId.Trim();
+        detail=string.IsNullOrWhiteSpace(detail)?null:detail.Trim();
+        if(jobId is {Length:>80}||detail is {Length:>80})throw new InvalidOperationException("Деталь журнала длиннее короткой подписи.");
+        var probe=(action+"\n"+(jobId??"")+"\n"+(detail??"")).ToLowerInvariant();
+        if(probe.Contains("credentials.dat")||probe.Contains("api_key")||probe.Contains("access_token")||probe.Contains("bearer "))throw new InvalidOperationException("В журнал нельзя записывать секрет или путь к ключу.");
+        using var db=Open();EnsureActivity(db);using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO activity_log(created,actor,action,jobId,detail) VALUES($created,$actor,$action,$jobId,$detail)";
+        cmd.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.Parameters.AddWithValue("$action",action);cmd.Parameters.AddWithValue("$jobId",(object?)jobId??DBNull.Value);cmd.Parameters.AddWithValue("$detail",(object?)detail??DBNull.Value);cmd.ExecuteNonQuery();
+    }
+    public List<ActivityRow> Activity(){
+        using var db=Open();EnsureActivity(db);using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,created,actor,action,jobId FROM activity_log ORDER BY id DESC";
+        using var reader=cmd.ExecuteReader();var rows=new List<ActivityRow>();while(reader.Read())rows.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.IsDBNull(4)?null:reader.GetString(4)));return rows;
+    }
+    private static void EnsureActivity(SqliteConnection db){
+        using var cmd=db.CreateCommand();cmd.CommandText="CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY,created TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,jobId TEXT,detail TEXT)";cmd.ExecuteNonQuery();
+    }
     public bool RecordExport(string format,int count){
         try{
             using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TABLE IF NOT EXISTS export_log(id INTEGER PRIMARY KEY,created TEXT NOT NULL,actor TEXT NOT NULL,format TEXT NOT NULL,count INTEGER NOT NULL); INSERT INTO export_log(created,actor,format,count) VALUES($created,$actor,$format,$count)";
@@ -221,6 +243,11 @@ public sealed class JobStore
         return Directory.Exists(folder)?Directory.GetFiles(folder).Where(p=>p.EndsWith(".zip")||p.EndsWith(".db")).OrderByDescending(p=>p).Select(p=>new{name=Path.GetFileName(p),created=File.GetCreationTime(p).ToString("O"),bytes=new FileInfo(p).Length}).ToArray():Array.Empty<object>();
     }
     public object Backup(){
+        var created=CreateBackup();
+        RecordActivity("Резервная копия",null,created.name);
+        return new{created.message,created.name};
+    }
+    private (string message,string name) CreateBackup(){
         using var source=Open();var folder=Path.Combine(DataDirectory,"Backups");Directory.CreateDirectory(folder);
         var name="SkyInsight-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+".zip";var target=Path.Combine(folder,name);
         var snapshot=Path.Combine(folder,Guid.NewGuid()+".db");
@@ -233,7 +260,7 @@ public sealed class JobStore
             if(Directory.Exists(RegulationStore.DirectoryPath))foreach(var file in Directory.GetFiles(RegulationStore.DirectoryPath))zip.CreateEntryFromFile(file,"Regulations/"+Path.GetFileName(file),CompressionLevel.Optimal);
             var entry=zip.CreateEntry("README.txt");using(var writer=new StreamWriter(entry.Open()))writer.Write("Sky Insight: согласованный снимок SQLite и оригиналы аудио. Ключи не включены. После восстановления настройте подключения под своей учётной записью Windows.");
             zip.Dispose();File.Move(target+".tmp",target,true);
-            return new{message="Создана копия базы и оригиналов аудио. Ключи не включены.",name};
+            return ("Создана копия базы и оригиналов аудио. Ключи не включены.",name);
         }finally{if(File.Exists(snapshot))File.Delete(snapshot);}
     }
     public object Restore(){
@@ -253,11 +280,11 @@ public sealed class JobStore
                 }
             }
             using(var check=new SqliteConnection("Data Source="+Path.Combine(temporary,"skyinsight.db")+";Pooling=False")){check.Open();using var cmd=check.CreateCommand();cmd.CommandText="PRAGMA integrity_check";if((string?)cmd.ExecuteScalar()!="ok")throw new InvalidOperationException("Копия базы повреждена.");cmd.CommandText="SELECT payload FROM jobs";using var reader=cmd.ExecuteReader();while(reader.Read()){var job=JsonSerializer.Deserialize<Job>(reader.GetString(0))??throw new InvalidOperationException("Неверный формат записи.");if(job.file!=Path.GetFileName(job.file))throw new InvalidOperationException("Неверный путь аудио.");}}
-            Backup();
+            var safety=CreateBackup();
             using(var source=new SqliteConnection("Data Source="+Path.Combine(temporary,"skyinsight.db")+";Pooling=False")){source.Open();using var destination=Open();source.BackupDatabase(destination);}
             if(Directory.Exists(Path.Combine(temporary,"Audio")))foreach(var file in Directory.GetFiles(Path.Combine(temporary,"Audio")))File.Copy(file,Path.Combine(AudioDirectory,Path.GetFileName(file)),true);
             if(Directory.Exists(Path.Combine(temporary,"Regulations"))){Directory.CreateDirectory(RegulationStore.DirectoryPath);foreach(var file in Directory.GetFiles(Path.Combine(temporary,"Regulations")))File.Copy(file,Path.Combine(RegulationStore.DirectoryPath,Path.GetFileName(file)),true);}
-            Recover();Changed?.Invoke();return new{message="База и аудио восстановлены. Проверьте подключения перед повторной обработкой."};
+            Recover();RecordActivity("Резервная копия",null,safety.name);RecordActivity("Восстановление",null,null);Changed?.Invoke();return new{message="База и аудио восстановлены. Проверьте подключения перед повторной обработкой."};
         }finally{if(Directory.Exists(temporary))Directory.Delete(temporary,true);}
     }
 }
