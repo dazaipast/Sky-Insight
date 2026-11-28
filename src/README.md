@@ -1,5 +1,7 @@
 # Sky Insight — Windows
 
+Если правка сломала запуск или данные, порядок отката и журнал ветки `cabinet` лежат в [docs/RECOVERY.md](../docs/RECOVERY.md). Папку `%LOCALAPPDATA%\SkyInsight` при откате не удалять.
+
 Стек: WPF/.NET 10 x64 + WebView2, SQLite, Windows DPAPI.
 
 ## Запуск
