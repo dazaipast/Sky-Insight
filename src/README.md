@@ -27,6 +27,13 @@ LocalAppData/SkyInsight: connections.dat и credentials.dat (DPAPI), skyinsight.
 
 dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/SkyInsight-0.2.8
 
+Установщик для текущего пользователя собирается отдельно. Внутри .NET, а WebView2 ставится только если его ещё нет. Нужен Inno Setup 6.
+
+dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o release/publish
+ISCC installer/SkyInsight.iss
+
+Готовый файл: release/SkyInsight-0.2.8-Setup.exe
+
 ## Проверки
 
 dotnet run --project tests/Adapters.Check -c Release

@@ -3,6 +3,6 @@
 dist/
 release/
 tools/
-installer/
+installer/prerequisites/
 *.user
 *.suo
