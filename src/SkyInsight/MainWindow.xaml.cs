@@ -23,6 +23,7 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        connections.RememberCheck=jobs.RememberCheck;
         InitializeComponent();
         using var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/SkyInsight.ico")).Stream;
         trayIcon = new System.Windows.Forms.NotifyIcon { Icon = new System.Drawing.Icon(iconStream), Text = "Sky Insight", Visible = true };

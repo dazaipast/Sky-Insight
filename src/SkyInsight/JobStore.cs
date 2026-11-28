@@ -181,6 +181,24 @@ public sealed class JobStore
         if(basis.Length==0||person.Length==0||regulation.Length==0)throw new InvalidOperationException("Укажите оператора, основание обработки и текст регламента.");
         return (audio,dialog,basis,member,center,document);
     }
+    public string RememberCheck(Connection connection,string title,string transcript,string analysis,string? sourceFile){
+        var id=Guid.NewGuid().ToString();
+        var stored="";
+        if(!string.IsNullOrEmpty(sourceFile)){
+            var info=new FileInfo(sourceFile);
+            if(info.Length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");
+            var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
+            if(!string.IsNullOrEmpty(root)&&new DriveInfo(root).AvailableFreeSpace<info.Length+16*1024*1024)throw new InvalidOperationException("Недостаточно свободного места для копии записи в Audio/.");
+            Directory.CreateDirectory(AudioDirectory);
+            stored=id+info.Extension;
+            File.Copy(sourceFile,Path.Combine(AudioDirectory,stored));
+        }
+        var blank=new Connection("trial","—","local",connection.kind=="audio"?"dialog":"audio","https://127.0.0.1/v1","—","","",false,false);
+        var safe=connection with{secret=""};
+        var job=new Job(id,title,"Пробная проверка",DateTimeOffset.Now.ToString("O"),stored,"ready",transcript,analysis,"",connection.kind=="audio"?safe:blank,connection.kind=="dialog"?safe:blank,connection.kind=="dialog"?"Оператор должен представиться.":"","Пробная проверка подключения. Это не звонок из очереди.",regulationName:connection.kind=="dialog"?"Синтетический тест":"",segments:connection.kind=="audio"?Connections.CurrentSegments:"[]");
+        Save(job);
+        return id;
+    }
     public async Task<ImportResult> SubmitAsync(JsonElement input,Connections connections,Action<string>? progress,Func<string,bool> confirmDuplicate){
         PrepareImport(input,connections);
         var picker=new Microsoft.Win32.OpenFileDialog{Filter="Аудиозаписи|*.mp3;*.wav;*.m4a;*.ogg;*.flac",Multiselect=true};
