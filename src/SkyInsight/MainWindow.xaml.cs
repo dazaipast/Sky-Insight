@@ -113,7 +113,7 @@ public partial class MainWindow : Window
                 jobs.Correct(root.GetProperty("jobId").GetString()!,root.GetProperty("outcome").GetString()!,root.GetProperty("reason").GetString()!,conflictValue.GetBoolean());
                 Reply(id,new{message="Правка записана отдельно от оценки модели."});return;
             }
-            if(action=="jobs.opened"){jobs.RecordActivity("Открытие карточки",root.GetProperty("jobId").GetString(),null);Reply(id,new{ok=true});return;}
+            if(action=="jobs.opened"){jobs.RecordOpen(root.GetProperty("jobId").GetString());Reply(id,new{ok=true});return;}
             if(action=="jobs.activity"){Reply(id,jobs.Activity());return;}
             if(action=="jobs.correctCheck"){jobs.CorrectCheck(root.GetProperty("jobId").GetString()!,root.GetProperty("checkId").GetString()!,root.GetProperty("completeness").GetString()!,root.GetProperty("correctness").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Ручная оценка требования сохранена."});return;}
             if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}
@@ -133,10 +133,12 @@ public partial class MainWindow : Window
                 return;
             }
             if(action=="jobs.pdf"){
+                var jobId=root.TryGetProperty("jobId",out var jobNode)&&jobNode.ValueKind==JsonValueKind.String?jobNode.GetString():null;
+                if(string.IsNullOrWhiteSpace(jobId)||jobs.List().All(j=>j.id!=jobId))throw new InvalidOperationException("Запись не найдена.");
                 var picker=new Microsoft.Win32.SaveFileDialog{Filter="PDF|*.pdf",FileName="SkyInsight-call.pdf"};
                 if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
                 var success=await Browser.CoreWebView2.PrintToPdfAsync(picker.FileName);
-                if(success){var jobId=root.TryGetProperty("jobId",out var jobNode)&&jobNode.ValueKind==JsonValueKind.String?jobNode.GetString():null;jobs.RecordActivity("PDF",jobId,null);}
+                if(success)jobs.RecordActivity("PDF",jobId,null);
                 Reply(id,new{message=success?"PDF сохранён.":"Не удалось создать PDF."});return;
             }
             if(action=="jobs.export"){Reply(id,jobs.Export());return;}

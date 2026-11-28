@@ -211,9 +211,13 @@
  function readJson(text){try{const value=JSON.parse(text||'{}');return value&&typeof value==='object'?value:{};}catch{return {};}}
  function effectiveConflict(job){const review=readJson(job.review);if(Object.prototype.hasOwnProperty.call(review,'conflict'))return review.conflict===true;return readJson(job.analysis).conflict===true;}
  function modelAssessment(result){const conflict=result.conflict===true?'конфликт':'без конфликта';if(result.outcome==='Клиент ушёл')return 'Оценка модели: ушёл, '+conflict;return 'Оценка модели: '+(result.outcome||'Недостаточно данных')+', '+conflict;}
- function jobDay(job){const date=new Date(job.callDate||job.created);return Number.isNaN(date.getTime())?'':date.toLocaleDateString('en-CA');}
+ function jobDay(job){const match=/^(\d{4}-\d{2}-\d{2})/.exec(String(job.callDate||job.created||''));return match?match[1]:'';}
+ function jobWhen(job){const match=/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(String(job.callDate||job.created||''));if(!match)return '—';return match[4]?match[3]+'.'+match[2]+'.'+match[1]+', '+match[4]+':'+match[5]:match[3]+'.'+match[2]+'.'+match[1];}
  function jobTopic(job){const topic=readJson(job.analysis).topic;return typeof topic==='string'?topic:'';}
- function hasViolation(job){const checks=readJson(job.analysis).checks;return Array.isArray(checks)&&checks.some(check=>check&&check.requirementType==='обязательное'&&check.correctness==='обнаружено несоответствие');}
+ function listOutcome(job){const review=readJson(job.review);if(typeof review.outcome==='string'&&review.outcome)return review.outcome;const analysis=readJson(job.analysis);return typeof analysis.outcome==='string'&&analysis.outcome?analysis.outcome:'Не определён';}
+ function hasViolation(job){const checks=readJson(job.analysis).checks;const manual=readJson(job.review).checks||{};return Array.isArray(checks)&&checks.some(check=>{if(!check||check.requirementType!=='обязательное')return false;const corrected=manual[check.id]&&manual[check.id].correctness;return (typeof corrected==='string'?corrected:check.correctness)==='обнаружено несоответствие';});}
+ function cardStamp(job){return [job.state,job.transcript,job.analysis,job.review,job.error,job.title,job.person,job.callDate].join('\u0001');}
+ function reviewDraft(){const form=detailPanel.querySelector('form.call-review');if(!form||!detail)return null;return {id:detail.id,outcome:form.elements.outcome.value,reason:form.elements.reason.value,wanted:form.dataset.conflictWanted==='1'};}
  function openJob(job,options={}){
   detail=job;callDetail=true;document.querySelector('.call-journal').hidden=true;document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);document.querySelector('.call-back').hidden=true;detailPanel.replaceChildren();detailPanel.hidden=false;
   if(options.record)request('jobs.opened',{jobId:job.id}).catch(()=>{});
@@ -271,14 +275,16 @@
   const evidence=node('details');evidence.append(node('summary','Параметры и основание обработки'),node('p',job.basis),node('p','Регламент: '+(job.regulationName||'')+' · версия '+(job.regulationVersion||'—')),node('p',job.regulation),node('p','Версия расшифровки: '+(job.transcriptVersion||1)),node('p','Модели: '+job.audio.model+' / '+job.dialog.model));detailPanel.append(evidence);
   
  if(job.state==='ready'){
-  const review=node('form',undefined,'call-review');review.innerHTML='<h2>Решение руководителя</h2><p class="note">Сохраняется отдельно от исходного ответа модели.</p><label>Исход<select name="outcome"><option>Клиент согласился</option><option>Клиент ушёл</option><option>Требует проверки</option><option>Недостаточно данных</option></select></label><label class="call-filter-check">Признак конфликта<input name="conflict" type="checkbox"></label><p class="note">Признак ставится только вместе с исходом «Клиент ушёл», если клиент ушёл или собирается уйти к конкуренту. Другой отказ, пауза, недовольство и технический дефект звука признак не ставят. Основание — реплики разговора, не текст вводных фраз.</p><label>Основание<textarea name="reason" rows="3" required placeholder="Что исправлено и на каких репликах основано"></textarea></label><button class="solid" type="submit">Сохранить правку</button>';
+  const review=node('form',undefined,'call-review');review.innerHTML='<h2>Решение руководителя</h2><p class="note">Сохраняется отдельно от исходного ответа модели.</p><label>Исход<select name="outcome"><option>Клиент согласился</option><option>Клиент ушёл</option><option>Требует проверки</option><option>Недостаточно данных</option></select></label><label class="call-filter-check">Уход к конкуренту<input name="conflict" type="checkbox"></label><p class="note">Признак ставится только вместе с исходом «Клиент ушёл», если клиент ушёл или собирается уйти к конкуренту. Другой отказ, пауза, недовольство и технический дефект звука признак не ставят. Основание — реплики разговора, не текст вводных фраз. Цитату из расшифровки возьмите в кавычки «».</p><label>Основание<textarea name="reason" rows="3" required placeholder="Цитата клиента в «кавычках» и что исправлено"></textarea></label><button class="solid" type="submit">Сохранить правку</button>';
   const model=readJson(job.analysis),saved=readJson(job.review);
   review.elements.outcome.value=saved.outcome||model.outcome||'Требует проверки';
   review.elements.reason.value=saved.reason||'';
-  review.elements.conflict.checked=Object.prototype.hasOwnProperty.call(saved,'conflict')?saved.conflict===true:model.conflict===true;
-  const syncConflict=()=>{const allowed=review.elements.outcome.value==='Клиент ушёл';review.elements.conflict.disabled=!allowed;if(!allowed)review.elements.conflict.checked=false;};
+  if(options.draft&&options.draft.id===job.id){review.elements.outcome.value=options.draft.outcome;review.elements.reason.value=options.draft.reason;review.dataset.conflictWanted=options.draft.wanted?'1':'0';}
+  else review.dataset.conflictWanted=(Object.prototype.hasOwnProperty.call(saved,'conflict')?saved.conflict===true:model.conflict===true)?'1':'0';
+  const syncConflict=()=>{const allowed=review.elements.outcome.value==='Клиент ушёл';review.elements.conflict.disabled=!allowed;review.elements.conflict.checked=allowed&&review.dataset.conflictWanted==='1';};
+  review.elements.conflict.addEventListener('change',()=>{if(!review.elements.conflict.disabled)review.dataset.conflictWanted=review.elements.conflict.checked?'1':'0';});
   review.elements.outcome.addEventListener('change',syncConflict);syncConflict();
-  review.onsubmit=async e=>{e.preventDefault();try{await work('jobs.correct',{jobId:job.id,outcome:review.elements.outcome.value,reason:review.elements.reason.value,conflict:review.elements.conflict.checked});await loadJobs();}catch{}};detailPanel.append(review);
+  review.onsubmit=async e=>{e.preventDefault();try{await work('jobs.correct',{jobId:job.id,outcome:review.elements.outcome.value,reason:review.elements.reason.value,conflict:review.elements.outcome.value==='Клиент ушёл'&&review.elements.conflict.checked});await loadJobs();}catch{}};detailPanel.append(review);
  }
  if(job.transcript&&job.state!=='queued'&&job.state!=='transcribing'&&job.state!=='analyzing'){
   const action=node('div',undefined,'reanalysis-actions'),select=document.createElement('select');select.setAttribute('aria-label','Модель повторного анализа');
@@ -295,9 +301,11 @@
   statsRecords.splice(0,statsRecords.length,...jobs.map(job=>{
     let analysis={};try{analysis=JSON.parse(job.analysis||'{}');}catch{}
     const id='native-'+(job.operatorId||job.person);statsNames[id]=job.person;
+    const review=readJson(job.review),manual=review.checks||{};
     const checks=Array.isArray(analysis.checks)?analysis.checks.filter(c=>!c.requirementType||c.requirementType==='обязательное'):[];
-    const count=(...values)=>checks.filter(c=>values.includes(c.status)).length;
-    return {id,date:job.created.slice(0,10),pending:job.state!=='ready',outcome:analysis.outcome||'Недостаточно данных',reason:analysis.reason||analysis.summary||'',conflict:effectiveConflict(job),done:count('выполнено полностью','выполнено','done'),partial:count('выполнено частично','частично','partial'),missing:count('не выполнено','missing'),wrong:checks.filter(c=>c.correctness==='обнаружено несоответствие').length,fixed:checks.filter(c=>c.correctness==='несоответствие исправлено').length,unknown:count('недостаточно данных','unknown')};
+    const field=(check,name,fallback)=>{const row=manual[check.id];if(row&&typeof row[name]==='string'&&row[name])return row[name];return check[name]||check[fallback]||'';};
+    const count=(...values)=>checks.filter(c=>values.includes(field(c,'completeness','status'))).length;
+    return {id,date:String(job.callDate||job.created||'').slice(0,10),pending:job.state!=='ready',outcome:review.outcome||analysis.outcome||'Недостаточно данных',reason:review.reason||analysis.reason||analysis.summary||'',conflict:effectiveConflict(job),done:count('выполнено полностью','выполнено','done'),partial:count('выполнено частично','частично','partial'),missing:count('не выполнено','missing'),wrong:checks.filter(c=>field(c,'correctness')==='обнаружено несоответствие').length,fixed:checks.filter(c=>field(c,'correctness')==='несоответствие исправлено').length,unknown:count('недостаточно данных','unknown')};
   }));
   const people=document.getElementById('stats-people');people.replaceChildren();
   const all=button('Общая сводка',()=>{statsPerson='all';renderStats();},'sub');all.dataset.person='all';people.append(all);
@@ -347,25 +355,27 @@
    const matchesDate=(!from||day>=from)&&(!to||day<=to),matchesPerson=!person||job.person===person,matchesTopic=!topic||jobTopic(job)===topic,matchesViolation=!violation||hasViolation(job);
    row.hidden=!matches||!matchesDate||!matchesPerson||!matchesTopic||!matchesViolation||!!query&&!row.dataset.search.includes(query);
   });
+  const rows=[...document.querySelectorAll('.call-table tbody tr')];
   const empty=document.querySelector('.call-journal>.empty-description');
-  if(empty){const rows=[...document.querySelectorAll('.call-table tbody tr')];empty.hidden=rows.length===0||rows.some(row=>!row.hidden);}
+  if(empty){empty.textContent=from&&to&&from>to?'Дата «с» позже даты «по». Поменяйте границы периода.':'По выбранным фильтрам звонков нет. Измените дату, оператора, тему, поиск или снимите фильтр статуса и нарушения.';empty.hidden=rows.length===0||rows.some(row=>!row.hidden);}
+  const caption=document.querySelector('.call-journal>.note');
+  if(caption){const shown=rows.filter(row=>!row.hidden).length;caption.textContent=!rows.length?'Записей пока нет. Откройте импорт, выберите подключения и загрузите первый звонок.':shown===rows.length?'Записей: '+rows.length+' · локальная история':'Показано: '+shown+' из '+rows.length;}
  }
  async function loadJobs(){
   if(!native)return;jobs=await request('jobs.list');fillFilterOptions();syncStatistics();
   const tbody=document.querySelector('.call-table tbody');tbody.replaceChildren();
   for(const job of jobs){
-   const tr=document.createElement('tr');let outcome='Не определён';if(job.analysis){try{outcome=JSON.parse(job.analysis).outcome;}catch{}}
-   for(const value of [job.person,job.title,job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—',new Date(job.created).toLocaleString('ru-RU'),stateNames[job.state]||job.state,outcome])tr.append(node('td',value));
+   const tr=document.createElement('tr');
+   for(const value of [job.person,job.title,job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—',jobWhen(job),stateNames[job.state]||job.state,listOutcome(job)])tr.append(node('td',value));
+   if(!job.callDate)tr.children[3].title='Показана дата добавления: дата звонка не указана';
    tr.append(node('td',effectiveConflict(job)?'Уход к конкуренту':'—'));
    if(!job.duration&&!durationPending.has(job.id)){durationPending.add(job.id);const metadata=new Audio();metadata.preload='metadata';metadata.onloadedmetadata=()=>{if(Number.isFinite(metadata.duration))request('jobs.duration',{jobId:job.id,duration:metadata.duration}).catch(()=>{});metadata.removeAttribute('src');metadata.load();};metadata.src='https://audio.skyinsight.example/'+encodeURIComponent(job.file);}
    const td=document.createElement('td');const selection=document.createElement('input');selection.type='checkbox';selection.checked=selectedJobIds.has(job.id);selection.setAttribute('aria-label','Выбрать звонок '+job.title);selection.onchange=()=>selection.checked?selectedJobIds.add(job.id):selectedJobIds.delete(job.id);td.append(selection,button('Подробнее',()=>openJob(job,{record:true})));tr.append(td);tr.dataset.jobId=job.id;tr.dataset.search=(job.person+' '+job.title+' '+jobTopic(job)).toLowerCase();tbody.append(tr);
   }
-  document.querySelectorAll('.call-journal>.empty-description').forEach(p=>p.hidden=true);
-  const caption=document.querySelector('.call-journal>.note');if(caption)caption.textContent=jobs.length?'Записей: '+jobs.length+' · локальная история':'Записей пока нет. Откройте импорт, выберите подключения и загрузите первый звонок.';
   applyNativeFilters();
   const counts={ready:jobs.filter(j=>j.state==='ready').length,listen:jobs.filter(j=>['queued','transcribing','analyzing'].includes(j.state)).length,errors:jobs.filter(j=>['error','cancelled','interrupted'].includes(j.state)).length,conflict:jobs.filter(effectiveConflict).length};
   document.querySelectorAll('[data-bucket-btn]').forEach(b=>{const count=b.querySelector('.count');if(count)count.textContent=counts[b.dataset.bucketBtn]||0;});
-  if(detail){const current=jobs.find(j=>j.id===detail.id);if(current)openJob(current);}
+  if(detail){const draft=reviewDraft(),previous=cardStamp(detail),current=jobs.find(j=>j.id===detail.id);if(current&&cardStamp(current)===previous)detail=current;else if(current)openJob(current,{draft});}
  }
  if(native){
   document.getElementById('upload').onclick=()=>show('import');

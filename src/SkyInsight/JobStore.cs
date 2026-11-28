@@ -152,10 +152,28 @@ public sealed class JobStore
         if(string.IsNullOrWhiteSpace(reason))throw new InvalidOperationException("Укажите основание ручной правки.");
         if(!new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}.Contains(outcome))throw new InvalidOperationException("Неизвестный исход.");
         if(conflict==true&&outcome!="Клиент ушёл")throw new InvalidOperationException("Признак конфликта сохраняется только вместе с исходом «Клиент ушёл».");
+        if(conflict==true&&!TranscriptQuote(reason,job.transcript))throw new InvalidOperationException("Признак конфликта требует цитату клиента из расшифровки в кавычках «».");
         var review=System.Text.Json.Nodes.JsonNode.Parse(job.review.Length>0?job.review:"{}")!.AsObject();
         review["outcome"]=outcome;review["reason"]=reason.Trim();review["reviewer"]=Environment.UserName;review["created"]=DateTimeOffset.Now.ToString("O");
         if(conflict.HasValue)review["conflict"]=conflict.Value;
         Save(job with{review=review.ToJsonString()});
+    }
+    static bool TranscriptQuote(string reason,string transcript){
+        var client=string.Join("\n",transcript.Replace("\r\n","\n").Split('\n').Where(ClientLine));
+        if(client.Length==0)return false;
+        for(var start=0;(start=reason.IndexOf('«',start))>=0;start++){
+            var end=reason.IndexOf('»',start+1);if(end<0)break;
+            var quote=reason.Substring(start+1,end-start-1).Trim();
+            if(quote.Length>0&&client.Contains(quote,StringComparison.Ordinal))return true;
+            start=end;
+        }
+        return false;
+    }
+    static bool ClientLine(string line){
+        var text=line.Trim();
+        var bracket=text.StartsWith('[')?text.IndexOf(']'):-1;
+        if(bracket>=0&&bracket<text.Length-1)text=text[(bracket+1)..].TrimStart();
+        return text.StartsWith("Клиент:",StringComparison.OrdinalIgnoreCase);
     }
 
     public void CorrectCheck(string id,string checkId,string completeness,string correctness,string reason){
@@ -200,6 +218,7 @@ public sealed class JobStore
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};
         if(picker.ShowDialog()!=true)return new{cancelled=true};
         File.WriteAllText(picker.FileName,JsonSerializer.Serialize(List(),new JsonSerializerOptions{WriteIndented=true}));
+        RecordActivity("JSON",null,null);
         return new{message="Результаты экспортированы."};
     }
 
@@ -234,7 +253,7 @@ public sealed class JobStore
 
 
     public void RecordActivity(string action,string? jobId,string? detail){
-        if(action is not ("Открытие карточки" or "PDF" or "Excel" or "Резервная копия" or "Восстановление"))throw new InvalidOperationException("Неизвестное действие журнала.");
+        if(action is not ("Открытие карточки" or "PDF" or "Excel" or "JSON" or "Резервная копия" or "Восстановление"))throw new InvalidOperationException("Неизвестное действие журнала.");
         jobId=string.IsNullOrWhiteSpace(jobId)?null:jobId.Trim();
         detail=string.IsNullOrWhiteSpace(detail)?null:detail.Trim();
         if(jobId is {Length:>80}||detail is {Length:>80})throw new InvalidOperationException("Деталь журнала длиннее короткой подписи.");
@@ -242,6 +261,11 @@ public sealed class JobStore
         if(probe.Contains("credentials.dat")||probe.Contains("api_key")||probe.Contains("access_token")||probe.Contains("bearer "))throw new InvalidOperationException("В журнал нельзя записывать секрет или путь к ключу.");
         using var db=Open();EnsureActivity(db);using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO activity_log(created,actor,action,jobId,detail) VALUES($created,$actor,$action,$jobId,$detail)";
         cmd.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.Parameters.AddWithValue("$action",action);cmd.Parameters.AddWithValue("$jobId",(object?)jobId??DBNull.Value);cmd.Parameters.AddWithValue("$detail",(object?)detail??DBNull.Value);cmd.ExecuteNonQuery();
+    }
+    public void RecordOpen(string? jobId){
+        jobId=jobId?.Trim()??"";
+        if(jobId.Length==0||List().All(j=>j.id!=jobId))throw new InvalidOperationException("Запись не найдена.");
+        RecordActivity("Открытие карточки",jobId,null);
     }
     public List<ActivityRow> Activity(){
         using var db=Open();EnsureActivity(db);using var cmd=db.CreateCommand();cmd.CommandText="SELECT id,created,actor,action,jobId FROM activity_log ORDER BY id DESC";

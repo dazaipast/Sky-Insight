@@ -40,15 +40,15 @@ ReportWriter.Write(conflictFile,new[]{new ReportVersion(removed,"1","2026-11-28T
 using(var book=new XLWorkbook(conflictFile)){
  int Column(IXLWorksheet sheet,string title){for(int i=1;i<=sheet.Row(1).LastCellUsed()!.Address.ColumnNumber;i++)if(sheet.Cell(1,i).GetString()==title)return i;throw new Exception("Missing column "+title);}
  var calls=book.Worksheet("Звонки");var model=Column(calls,"Конфликт модели");var final=Column(calls,"Итоговый конфликт");var done=Column(calls,"Выполнено");var partial=Column(calls,"Частично");
- if(calls.Cell(2,model).GetString()!="true"||calls.Cell(2,final).GetString()!="false")throw new Exception("Cleared conflict was not separated from the model flag");
- if(calls.Cell(3,model).GetString()!="false"||calls.Cell(3,final).GetString()!="true")throw new Exception("Manual conflict was not exported");
+ if(calls.Cell(2,model).GetString()!="да"||calls.Cell(2,final).GetString()!="нет")throw new Exception("Cleared conflict was not separated from the model flag");
+ if(calls.Cell(3,model).GetString()!="нет"||calls.Cell(3,final).GetString()!="да")throw new Exception("Manual conflict was not exported");
  if(calls.Cell(2,done).GetValue<int>()!=1||calls.Cell(3,done).GetValue<int>()!=1||calls.Cell(2,partial).GetValue<int>()!=0)throw new Exception("Manual conflict changed checklist counters");
  if(!book.Worksheet("Сведения").CellsUsed().Any(cell=>cell.GetString().Contains("Правка руководителя не переписывает JSON модели.")))throw new Exception("Outcome rule missing from the info sheet");
  if(calls.Cell(2,4).HasFormula)throw new Exception("Formula injection");
 }
 var dbFolder=Path.Combine(folder,"db");Directory.CreateDirectory(dbFolder);JobStore.DataDirectory=dbFolder;JobStore.AudioDirectory=Path.Combine(dbFolder,"Audio");
 var store=new JobStore();
-var transcript="РАСШИФРОВКА-НЕ-ДЛЯ-ЖУРНАЛА-7741";
+var transcript="Оператор: Добрый день.\nКлиент: РАСШИФРОВКА-НЕ-ДЛЯ-ЖУРНАЛА-7741";
 var seeded=new Job("review-job","test.wav","Оператор","2026-11-28T10:00:00+03:00","test.wav","ready",transcript,analysis,"",connection,connection,"Правила","Тест",review:JsonSerializer.Serialize(new{checks=new{c1=new{completeness="выполнено частично",correctness="соответствует справочнику",reason="Прослушано",reviewer="Fixture",created="2026-11-28T11:00:00+03:00"}}}));
 typeof(JobStore).GetMethod("Save",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(store,new object[]{seeded});
 store.Correct(seeded.id,"Требует проверки","Основание без признака");
@@ -56,7 +56,9 @@ using(var review=JsonDocument.Parse(store.List().Single().review)){if(review.Roo
 if(store.List().Single().analysis!=analysis)throw new Exception("Correct rewritten model JSON");
 try{store.Correct(seeded.id,"Клиент согласился","Нельзя сохранить",true);throw new Exception("Agreement stored with conflict");}catch(InvalidOperationException){}
 if(store.List().Single().review.Contains("Клиент согласился"))throw new Exception("Rejected conflict was saved");
-store.Correct(seeded.id,"Клиент ушёл","Клиент сказал, что заявка уже у другого оператора",true);
+try{store.Correct(seeded.id,"Клиент ушёл","Клиент ушёл к конкуренту",true);throw new Exception("Conflict without a transcript quote was saved");}catch(InvalidOperationException){}
+try{store.Correct(seeded.id,"Клиент ушёл","Оператор сказал: «Добрый день»",true);throw new Exception("Operator quote stored as a client conflict");}catch(InvalidOperationException){}
+store.Correct(seeded.id,"Клиент ушёл","Клиент сказал: «РАСШИФРОВКА-НЕ-ДЛЯ-ЖУРНАЛА-7741»",true);
 using(var review=JsonDocument.Parse(store.List().Single().review)){if(!review.RootElement.GetProperty("conflict").GetBoolean())throw new Exception("Manual conflict missing");if(review.RootElement.GetProperty("checks").GetProperty("c1").GetProperty("completeness").GetString()!="выполнено частично")throw new Exception("Conflict edit erased checks");}
 if(store.List().Single().analysis!=analysis)throw new Exception("Manual conflict rewritten model JSON");
 store.Correct(seeded.id,"Клиент ушёл","Признак снят",false);
@@ -74,6 +76,12 @@ if(journal.Any(row=>(row.action+" "+row.jobId).Contains(transcript)||(row.action
 try{store.RecordActivity("Открытие карточки",seeded.id,new string('я',81));throw new Exception("Long activity detail accepted");}catch(InvalidOperationException){}
 try{store.RecordActivity("Открытие карточки",seeded.id,"C:\\credentials.dat");throw new Exception("Credential path accepted");}catch(InvalidOperationException){}
 if(store.Activity().Count!=journal.Count)throw new Exception("Rejected detail was stored");
+store.RecordActivity("JSON",null,null);
+if(!store.Activity().Any(row=>row.action=="JSON"&&row.jobId==null))throw new Exception("JSON export was not journaled");
+try{store.RecordOpen("no-such-call");throw new Exception("Unknown card was logged");}catch(InvalidOperationException){}
+var opens=store.Activity().Count(row=>row.action=="Открытие карточки");
+store.RecordOpen(seeded.id);
+if(store.Activity().Count(row=>row.action=="Открытие карточки")!=opens+1)throw new Exception("Known card was not journaled");
 Console.WriteLine("Report: four sheets, mandatory counts, multiple evidence, typed dates/duration, formula protection, long texts and cancellation OK");
 Console.WriteLine("Report fixture: "+file);
 
