@@ -119,7 +119,12 @@ public partial class MainWindow : Window
             if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}
             if(action=="jobs.reanalyze"){jobs.Reanalyze(root.GetProperty("jobId").GetString()!,root.GetProperty("dialogId").GetString()!,connections);Reply(id,new{message="Новый анализ поставлен в очередь. Расшифровка будет использована повторно."});return;}
             if(action=="jobs.list"){ Reply(id,jobs.List());return;}
-            if(action=="jobs.submit"){Reply(id,jobs.Submit(root,connections));return;}
+            if(action=="jobs.page"){var raw=root.GetRawText();Reply(id,await System.Threading.Tasks.Task.Run(()=>{using var copy=JsonDocument.Parse(raw);return jobs.Page(copy.RootElement);}));return;}
+            if(action=="jobs.get"){var jobId=root.GetProperty("jobId").GetString();Reply(id,await System.Threading.Tasks.Task.Run(()=>jobs.Get(jobId)));return;}
+            if(action=="jobs.submit"){
+                Reply(id,await jobs.SubmitAsync(root,connections,message=>Dispatcher.Invoke(()=>Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new Dictionary<string,string>{{"event","jobs.import"},{"id",id??""},{"message",message}}))),prompt=>Dispatcher.Invoke(()=>System.Windows.MessageBox.Show(prompt,"Sky Insight",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes)));
+                return;
+            }
             if(action=="jobs.retry"){jobs.Retry(root.GetProperty("jobId").GetString()!,connections);Reply(id,new{message="Повтор поставлен в очередь."});return;}
             if(action=="jobs.exportCancel"){exportCancellation?.Cancel();Reply(id,new{message="Отмена экспорта запрошена."});return;}
             if(action=="jobs.xlsx"){

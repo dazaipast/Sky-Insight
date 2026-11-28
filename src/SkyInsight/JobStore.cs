@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.IO.Compression;
 using System.Xml.Linq;
 using System.Text;
@@ -11,8 +12,12 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="");
+public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
+public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
+public sealed record CallStat(string id,string name,string date,bool pending,string outcome,string reason,bool conflict,int done,int partial,int missing,int wrong,[property: System.Text.Json.Serialization.JsonPropertyName("fixed")] int fixedCount,int unknown,string title,string state,string created,string error);
+public sealed record JobPage(IReadOnlyList<JobListItem> items,int total,int page,int pageSize,IReadOnlyList<string> operators,IReadOnlyList<string> topics,IReadOnlyList<string> ids,IReadOnlyList<string> allIds,int ready,int listen,int errors,int conflict,bool inverted,IReadOnlyList<CallStat> stats);
 public sealed class JobStore
 {
     public static string DataDirectory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SkyInsight");
@@ -45,6 +50,78 @@ public sealed class JobStore
     public List<Job> List(){
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM jobs ORDER BY rowid DESC";
         using var reader=cmd.ExecuteReader();var result=new List<Job>();while(reader.Read())result.Add(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);return result;
+    }
+    public Job Get(string? id)=>List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
+    public JobPage Page(JsonElement query){
+        var page=query.TryGetProperty("page",out var pageNode)&&pageNode.TryGetInt32(out var pageValue)?pageValue:1;
+        var size=query.TryGetProperty("pageSize",out var sizeNode)&&sizeNode.TryGetInt32(out var sizeValue)?sizeValue:50;
+        if(page<1)page=1;if(size<1)size=50;if(size>50)size=50;
+        var from=Text(query,"from");var to=Text(query,"to");var person=Text(query,"person");var topic=Text(query,"topic");var bucket=Text(query,"bucket");var search=Text(query,"query").ToLowerInvariant();
+        var violation=query.TryGetProperty("violation",out var violationNode)&&violationNode.ValueKind==JsonValueKind.True;
+        var inverted=from.Length>0&&to.Length>0&&string.CompareOrdinal(from,to)>0;
+        var all=List();
+        var operators=new List<string>();var topics=new List<string>();var matched=new List<Job>();var stats=new List<CallStat>();
+        var ready=0;var listen=0;var errors=0;var conflicts=0;
+        foreach(var job in all){
+            using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
+            var analysisRoot=analysis.RootElement;var reviewRoot=review.RootElement;
+            var jobTopic=StringOf(analysisRoot,"topic");var jobPerson=job.person??"";
+            if(jobPerson.Length>0&&!operators.Contains(jobPerson))operators.Add(jobPerson);
+            if(jobTopic.Length>0&&!topics.Contains(jobTopic))topics.Add(jobTopic);
+            if(job.state=="ready")ready++;else if(job.state is "queued" or "transcribing" or "analyzing")listen++;else if(job.state is "error" or "cancelled" or "interrupted")errors++;
+            var conflict=ConflictOf(reviewRoot,analysisRoot);if(conflict)conflicts++;
+            stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job),job.state!="ready",FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??"Недостаточно данных",Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));
+            if(inverted)continue;
+            var day=Day(job);
+            if(from.Length>0&&string.CompareOrdinal(day,from)<0)continue;
+            if(to.Length>0&&string.CompareOrdinal(day,to)>0)continue;
+            if(person.Length>0&&jobPerson!=person)continue;
+            if(topic.Length>0&&jobTopic!=topic)continue;
+            if(violation&&!Violation(analysisRoot,reviewRoot))continue;
+            if(bucket=="ready"&&job.state!="ready")continue;
+            if(bucket=="listen"&&job.state is not ("queued" or "transcribing" or "analyzing"))continue;
+            if(bucket=="errors"&&job.state is not ("error" or "cancelled" or "interrupted"))continue;
+            if(bucket=="conflict"&&!conflict)continue;
+            if(search.Length>0&&!(jobPerson+" "+job.title+" "+jobTopic).ToLowerInvariant().Contains(search))continue;
+            matched.Add(job);
+        }
+        var pages=Math.Max(1,(int)Math.Ceiling(matched.Count/(double)size));if(page>pages)page=pages;
+        var items=matched.Skip((page-1)*size).Take(size).Select(job=>{
+            using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
+            return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"outcome")??"Не определён",ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"));
+        }).ToList();
+        return new JobPage(items,matched.Count,matched.Count==0?1:page,size,operators,topics,matched.Select(j=>j.id).ToList(),all.Select(j=>j.id).ToList(),ready,listen,errors,conflicts,inverted,stats);
+    }
+    static string Text(JsonElement query,string name)=>query.ValueKind==JsonValueKind.Object&&query.TryGetProperty(name,out var node)&&node.ValueKind==JsonValueKind.String?node.GetString()??"":"";
+    static JsonDocument ParseJson(string json){try{return JsonDocument.Parse(string.IsNullOrWhiteSpace(json)?"{}":json);}catch{return JsonDocument.Parse("{}");}}
+    static string StringOf(JsonElement root,string name)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(name,out var node)&&node.ValueKind==JsonValueKind.String?node.GetString()??"":"";
+    static string? FirstText(JsonElement root,string name){var value=StringOf(root,name);return value.Length>0?value:null;}
+    static string Brief(string? value){if(string.IsNullOrEmpty(value))return "";return value.Length<=400?value:value[..400]+"…";}
+    static string Day(Job job){var source=job.callDate.Length>0?job.callDate:job.created;var match=System.Text.RegularExpressions.Regex.Match(source??"",@"^(\d{4}-\d{2}-\d{2})");return match.Success?match.Groups[1].Value:"";}
+    static string StatDate(Job job){var source=job.callDate.Length>0?job.callDate:job.created??"";return source.Length>10?source[..10]:source;}
+    static bool ConflictOf(JsonElement review,JsonElement analysis){if(review.ValueKind==JsonValueKind.Object&&review.TryGetProperty("conflict",out _))return review.TryGetProperty("conflict",out var manual)&&manual.ValueKind==JsonValueKind.True;return analysis.ValueKind==JsonValueKind.Object&&analysis.TryGetProperty("conflict",out var model)&&model.ValueKind==JsonValueKind.True;}
+    static bool Violation(JsonElement analysis,JsonElement review){
+        if(analysis.ValueKind!=JsonValueKind.Object||!analysis.TryGetProperty("checks",out var checks)||checks.ValueKind!=JsonValueKind.Array)return false;
+        foreach(var check in checks.EnumerateArray()){
+            if(check.ValueKind!=JsonValueKind.Object||StringOf(check,"requirementType")!="обязательное")continue;
+            var correctness=StringOf(check,"correctness");
+            if(review.ValueKind==JsonValueKind.Object&&review.TryGetProperty("checks",out var manual)&&manual.ValueKind==JsonValueKind.Object&&manual.TryGetProperty(StringOf(check,"id"),out var row)&&row.ValueKind==JsonValueKind.Object&&row.TryGetProperty("correctness",out var corrected)&&corrected.ValueKind==JsonValueKind.String)correctness=corrected.GetString()??"";
+            if(correctness=="обнаружено несоответствие")return true;
+        }
+        return false;
+    }
+    static int Tally(JsonElement analysis,JsonElement review,string field,string? fallback,params string[] values){
+        if(analysis.ValueKind!=JsonValueKind.Object||!analysis.TryGetProperty("checks",out var checks)||checks.ValueKind!=JsonValueKind.Array)return 0;
+        var total=0;
+        foreach(var check in checks.EnumerateArray()){
+            if(check.ValueKind!=JsonValueKind.Object)continue;
+            var type=StringOf(check,"requirementType");if(type.Length>0&&type!="обязательное")continue;
+            var value=fallback==null?"":StringOf(check,fallback);
+            if(StringOf(check,field).Length>0)value=StringOf(check,field);
+            if(review.ValueKind==JsonValueKind.Object&&review.TryGetProperty("checks",out var manual)&&manual.ValueKind==JsonValueKind.Object&&manual.TryGetProperty(StringOf(check,"id"),out var row)&&row.ValueKind==JsonValueKind.Object&&row.TryGetProperty(field,out var corrected)&&corrected.ValueKind==JsonValueKind.String&&!string.IsNullOrEmpty(corrected.GetString()))value=corrected.GetString()??"";
+            if(values.Contains(value))total++;
+        }
+        return total;
     }
     internal void Save(Job job){
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="INSERT INTO jobs(id,payload) VALUES($id,$payload) ON CONFLICT(id) DO UPDATE SET payload=$payload";
@@ -79,26 +156,66 @@ public sealed class JobStore
         if(basis.Length==0||person.Length==0||regulation.Length==0)throw new InvalidOperationException("Укажите оператора, основание обработки и текст регламента.");
         return (audio,dialog,basis,member,center,document);
     }
-    public object Submit(JsonElement input,Connections connections){
+    public async Task<ImportResult> SubmitAsync(JsonElement input,Connections connections,Action<string>? progress,Func<string,bool> confirmDuplicate){
+        PrepareImport(input,connections);
+        var picker=new Microsoft.Win32.OpenFileDialog{Filter="Аудиозаписи|*.mp3;*.wav;*.m4a;*.ogg;*.flac",Multiselect=true};
+        if(picker.ShowDialog()!=true)return new ImportResult("Выбор файлов отменён.",0,true);
+        var result=await AcceptFiles(input,connections,picker.FileNames,confirmDuplicate,progress);
+        if(result.queued>0)_=Run(connections);
+        return result;
+    }
+    public async Task<ImportResult> AcceptFiles(JsonElement input,Connections connections,IReadOnlyList<string> files,Func<string,bool> confirmDuplicate,Action<string>? progress){
         var (audio,dialog,basis,member,center,document)=PrepareImport(input,connections);
-        var person=member.name;var regulation=document.text;
+        var externalId=ExternalId(input);
         var callDate=input.TryGetProperty("callDate",out var dateValue)?dateValue.GetString()??"":"";
         if(callDate.Length>0){if(!DateTimeOffset.TryParse(callDate,out var parsedDate))throw new InvalidOperationException("Некорректная дата звонка.");callDate=parsedDate.ToString("O");}
-        var picker=new Microsoft.Win32.OpenFileDialog{Filter="Аудиозаписи|*.mp3;*.wav;*.m4a;*.ogg;*.flac",Multiselect=true};
-        if(picker.ShowDialog()!=true)return new{cancelled=true};
+        if(files.Count==0)throw new InvalidOperationException("Выберите файл записи.");
+        if(files.Count>1&&externalId.Length>0)throw new InvalidOperationException("Внешний номер указывается для одного файла.");
+        var person=member.name;var regulation=document.text;
         var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
-        foreach(var file in picker.FileNames){
-            var length=new FileInfo(file).Length;
-            if(length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");
-            if(!string.IsNullOrEmpty(root)&&new DriveInfo(root).AvailableFreeSpace<length+16*1024*1024)throw new InvalidOperationException("Недостаточно свободного места для копии записи в Audio/.");
-        }
-        foreach(var file in picker.FileNames){
-            var id=Guid.NewGuid().ToString();var target=Path.Combine(AudioDirectory,id+Path.GetExtension(file));
-            File.Copy(file,target);
-            var job=new Job(id,Path.GetFileName(file),person,DateTimeOffset.Now.ToString("O"),Path.GetFileName(target),"queued","","","",audio with {secret=""},dialog with {secret=""},regulation,basis,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate);
-            Save(job);
-        }
-        _=Run(connections);return new{message="Файлы сохранены и поставлены в очередь."};
+        return await Task.Run(async()=>{
+            var known=List().Where(j=>j.contentHash.Length>0).GroupBy(j=>j.contentHash).ToDictionary(g=>g.Key,g=>(g.First().title,g.First().created));
+            var planned=new List<(string source,string hash,double duration)>();
+            for(var i=0;i<files.Count;i++){
+                var file=files[i];var name=Path.GetFileName(file);
+                progress?.Invoke($"Проверка {i+1} из {files.Count}: {name}");
+                var extension=Path.GetExtension(file).ToLowerInvariant();
+                if(extension is not ".mp3" and not ".wav" and not ".m4a" and not ".ogg" and not ".flac")throw new InvalidOperationException($"Формат «{name}» не поддерживается. Нужны MP3, WAV, M4A, OGG или FLAC.");
+                var info=new FileInfo(file);
+                if(!info.Exists||info.Length==0)throw new InvalidOperationException($"Файл «{name}» пуст.");
+                if(info.Length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");
+                if(!string.IsNullOrEmpty(root)&&new DriveInfo(root).AvailableFreeSpace<info.Length+16*1024*1024)throw new InvalidOperationException("Недостаточно свободного места для копии записи в Audio/.");
+                string hash;using(var stream=File.OpenRead(file))hash=Convert.ToHexString(SHA256.HashData(stream));
+                if(known.TryGetValue(hash,out var existing)){
+                    var when=DateTimeOffset.TryParse(existing.created,out var parsed)?parsed.ToLocalTime().ToString("dd.MM.yyyy HH:mm"):existing.created;
+                    if(!confirmDuplicate($"Файл «{existing.title}» уже добавлялся {when}. Добавить «{name}» ещё раз?"))continue;
+                }
+                double duration;try{duration=await AudioConvert.Probe(file,CancellationToken.None)??0;}catch(InvalidOperationException error){throw new InvalidOperationException($"Не удалось декодировать «{name}». {error.Message}");}
+                planned.Add((file,hash,duration));
+                known[hash]=(name,DateTimeOffset.Now.ToString("O"));
+            }
+            var copied=new List<(string hash,double duration,string id,string storedName,string title)>();
+            try{
+                for(var i=0;i<planned.Count;i++){
+                    var item=planned[i];var title=Path.GetFileName(item.source);
+                    progress?.Invoke($"Сохранение {i+1} из {planned.Count}: {title}");
+                    var id=Guid.NewGuid().ToString();var storedName=id+Path.GetExtension(item.source);
+                    try{File.Copy(item.source,Path.Combine(AudioDirectory,storedName));}
+                    catch{foreach(var made in copied)File.Delete(Path.Combine(AudioDirectory,made.storedName));if(File.Exists(Path.Combine(AudioDirectory,storedName)))File.Delete(Path.Combine(AudioDirectory,storedName));throw new InvalidOperationException($"Не удалось сохранить «{title}». Записи этой пачки не поставлены в очередь.");}
+                    copied.Add((item.hash,item.duration,id,storedName,title));
+                }
+            }catch{foreach(var made in copied){var path=Path.Combine(AudioDirectory,made.storedName);if(File.Exists(path))File.Delete(path);}throw;}
+            foreach(var item in copied)Save(new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId));
+            if(copied.Count==0)return new ImportResult("Новых файлов нет: повтор уже есть в списке.",0);
+            var skipped=files.Count-copied.Count;
+            return new ImportResult(skipped>0?$"Файлы сохранены и поставлены в очередь. Повторные пропущены: {skipped}.":"Файлы сохранены и поставлены в очередь.",copied.Count);
+        });
+    }
+    static string ExternalId(JsonElement input){
+        var value=input.TryGetProperty("externalId",out var node)?node.GetString()?.Trim()??"":"";
+        if(value.Length>80)throw new InvalidOperationException("Внешний номер длиннее 80 символов.");
+        if(value.Any(char.IsControl))throw new InvalidOperationException("Внешний номер содержит недопустимые символы.");
+        return value;
     }
     public void Retry(string id,Connections connections){
         var j=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");

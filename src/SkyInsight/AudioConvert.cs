@@ -10,7 +10,30 @@ public static class AudioConvert
 {
     public static int Busy;
     private static Process? child;
+    private static readonly SemaphoreSlim Gate=new(1,1);
     internal static Func<string,CancellationToken,Task<string>>? TestConvert { get; set; }
+    internal static Func<string,CancellationToken,Task<double?>>? TestProbe { get; set; }
+
+    public static async Task<double?> Probe(string source,CancellationToken token){
+        if(TestProbe!=null)return await TestProbe(source,token);
+        string executable;try{executable=ResolveExecutable();}catch(InvalidOperationException){return null;}
+        await Gate.WaitAsync(token);
+        Interlocked.Increment(ref Busy);
+        try{
+            var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-nostdin","-hide_banner","-i",source,"-f","null","-"})start.ArgumentList.Add(arg);
+            var process=Process.Start(start)??throw new InvalidOperationException("Не удалось запустить FFmpeg.");
+            child=process;
+            using var registration=token.Register(()=>{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){}});
+            var log=await process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token);
+            if(token.IsCancellationRequested)throw new OperationCanceledException(token);
+            if(process.ExitCode!=0)throw new InvalidOperationException("Файл повреждён или это не аудио.");
+            var match=System.Text.RegularExpressions.Regex.Match(log,@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
+            if(!match.Success)return 0;
+            return int.Parse(match.Groups[1].Value)*3600+int.Parse(match.Groups[2].Value)+double.Parse(match.Groups[3].Value,System.Globalization.CultureInfo.InvariantCulture);
+        }finally{child=null;Interlocked.Decrement(ref Busy);Gate.Release();}
+    }
 
     public static bool NeedsConversion(Connection connection,string file)
     {
@@ -25,10 +48,11 @@ public static class AudioConvert
     {
         if(!NeedsConversion(connection,source))return source;
         token.ThrowIfCancellationRequested();
+        if(TestConvert!=null)return await TestConvert(source,token);
+        await Gate.WaitAsync(token);
         Interlocked.Increment(ref Busy);
         try
         {
-            if(TestConvert!=null)return await TestConvert(source,token);
             var output=Path.Combine(Path.GetDirectoryName(source)??".",Path.GetFileNameWithoutExtension(source)+".prepared.wav");
             var executable=ResolveExecutable();
             var start=new ProcessStartInfo(executable,"-y -i \""+source+"\" -acodec pcm_s16le -ar 16000 -ac 1 \""+output+"\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
@@ -44,6 +68,7 @@ public static class AudioConvert
         {
             child=null;
             Interlocked.Decrement(ref Busy);
+            Gate.Release();
         }
     }
 

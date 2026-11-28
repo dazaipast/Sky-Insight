@@ -177,6 +177,80 @@ await running;
 if(store.List().Single().state!="interrupted")throw new Exception("Graceful shutdown failed");
 Console.WriteLine("Queued/active cancellation and graceful shutdown persisted states OK");
 Console.WriteLine("SQLite pipeline: transcript + analysis + reload + retry reuse + interruption recovery OK; no remote requests.");
+
+var importRules=Path.Combine(folder,"rules-import.txt");File.WriteAllText(importRules,"Представьтесь клиенту.");
+var liveRegulation=new RegulationStore().Import(importRules,"Import rules");
+using var importInput=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=liveRegulation.id,basis="Synthetic basis",externalId="CRM-7741",callDate="2026-11-28T10:00:00+03:00"}));
+var sample=Path.Combine(folder,"one.wav");File.WriteAllBytes(sample,new byte[]{1,2,3,4});
+var sampleCopy=Path.Combine(folder,"one-copy.wav");File.Copy(sample,sampleCopy);
+var other=Path.Combine(folder,"two.wav");File.WriteAllBytes(other,new byte[]{5,6,7,8});
+var notes=Path.Combine(folder,"notes.txt");File.WriteAllText(notes,"не аудио");
+var empty=Path.Combine(folder,"empty.wav");File.WriteAllBytes(empty,Array.Empty<byte>());
+AudioConvert.TestProbe=(_,_)=>Task.FromResult<double?>(12.5);
+var progress=new List<string>();
+var beforeAudio=Directory.GetFiles(JobStore.AudioDirectory).Length;
+try{
+ var imported=await store.AcceptFiles(importInput.RootElement,vault,new[]{sample},_=>throw new Exception("Duplicate prompt on a new file"),progress.Add);
+ if(imported.queued!=1||imported.cancelled)throw new Exception("Single file was not queued");
+ var added=store.List().Single(j=>j.title=="one.wav");
+ if(added.externalId!="CRM-7741"||added.duration!=12.5||added.contentHash.Length!=64||added.state!="queued")throw new Exception("Imported file lost the external id, duration or hash");
+ if(!progress.Any(line=>line.Contains("1 из 1")))throw new Exception("Import progress did not name the file position");
+ var asked="";
+ var skipped=await store.AcceptFiles(importInput.RootElement,vault,new[]{sampleCopy},prompt=>{asked=prompt;return false;},null);
+ if(skipped.queued!=0||!asked.Contains("one.wav")||!asked.Contains("добавлялся"))throw new Exception("Duplicate warning did not name the existing file");
+ if(store.List().Count(j=>j.contentHash==added.contentHash)!=1)throw new Exception("Declined duplicate was stored");
+ if(Directory.GetFiles(JobStore.AudioDirectory).Length!=beforeAudio+1)throw new Exception("Declined duplicate was copied into Audio/");
+ var accepted=await store.AcceptFiles(importInput.RootElement,vault,new[]{sampleCopy},_=>true,null);
+ if(accepted.queued!=1||store.List().Count(j=>j.contentHash==added.contentHash)!=2)throw new Exception("Confirmed duplicate was not stored");
+ using var batchInput=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=liveRegulation.id,basis="Synthetic basis",externalId="CRM-7741"}));
+ try{await store.AcceptFiles(batchInput.RootElement,vault,new[]{sample,other},_=>true,null);throw new Exception("One external id accepted for two files");}catch(InvalidOperationException ex){if(!ex.Message.Contains("одного файла"))throw;}
+ using var plainInput=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=liveRegulation.id,basis="Synthetic basis",externalId=""}));
+ AudioConvert.TestProbe=(_,_)=>Task.FromResult<double?>(null);
+ var unprobed=await store.AcceptFiles(plainInput.RootElement,vault,new[]{other},_=>true,null);
+ if(unprobed.queued!=1||store.List().Single(j=>j.title=="two.wav").duration!=0)throw new Exception("Missing probe blocked a supported file");
+ AudioConvert.TestProbe=(_,_)=>throw new InvalidOperationException("bad audio");
+ var broken=Path.Combine(folder,"broken.wav");File.WriteAllBytes(broken,new byte[]{9});
+ var stored=store.List().Count;
+ try{await store.AcceptFiles(plainInput.RootElement,vault,new[]{broken},_=>true,null);throw new Exception("Undecodable file was queued");}catch(InvalidOperationException ex){if(!ex.Message.Contains("broken.wav"))throw;}
+ if(store.List().Count!=stored)throw new Exception("Undecodable file was saved");
+ try{await store.AcceptFiles(plainInput.RootElement,vault,new[]{notes},_=>true,null);throw new Exception("Text file accepted as audio");}catch(InvalidOperationException){}
+ try{await store.AcceptFiles(plainInput.RootElement,vault,new[]{empty},_=>true,null);throw new Exception("Empty file accepted");}catch(InvalidOperationException){}
+var legacy=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(JsonSerializer.Serialize(store.List().First(j=>j.contentHash.Length>0)))!;
+legacy.Remove("contentHash");legacy.Remove("externalId");
+var restored=JsonSerializer.Deserialize<Job>(JsonSerializer.Serialize(legacy))??throw new Exception("Old job JSON did not load");
+if(restored.title.Length==0||restored.contentHash.Length!=0||restored.externalId.Length!=0)throw new Exception("Old job JSON changed its identity or invented a hash");
+var kept=Path.Combine(folder,"kept.wav");File.WriteAllBytes(kept,new byte[]{3,3,3});
+var gone=Path.Combine(folder,"gone.wav");File.WriteAllBytes(gone,new byte[]{4,4,4});
+AudioConvert.TestProbe=(path,_)=>{if(path==gone)File.Delete(gone);return Task.FromResult<double?>(1);};
+var jobsBefore=store.List().Count;var audioBefore=Directory.GetFiles(JobStore.AudioDirectory).Length;
+try{await store.AcceptFiles(plainInput.RootElement,vault,new[]{kept,gone},_=>true,null);throw new Exception("Missing file was queued");}catch(InvalidOperationException ex){if(!ex.Message.Contains("gone.wav")||!ex.Message.Contains("не поставлены в очередь"))throw;}
+if(store.List().Count!=jobsBefore||Directory.GetFiles(JobStore.AudioDirectory).Length!=audioBefore)throw new Exception("Failed batch left a copy or a queued job");
+}finally{AudioConvert.TestProbe=null;}
+Console.WriteLine("Import: duplicate warning, external id, probe duration and rejected files OK");
+var pageTranscript=new string('Я',4000);
+var pageAnalysis=JsonSerializer.Serialize(new{topic="page-topic-7741",outcome="Клиент ушёл",conflict=false,checks=new[]{new{id="c1",requirementType="обязательное",completeness="не выполнено",correctness="обнаружено несоответствие"}}});
+var quietAnalysis=JsonSerializer.Serialize(new{topic="page-topic-7741",outcome="Клиент согласился",conflict=false,checks=Array.Empty<object>()});
+store.Save(new Job("page-a","PAGE-A.wav","Анна",DateTimeOffset.Now.ToString("O"),"a.wav","ready",pageTranscript,quietAnalysis,"",audio with{secret=""},dialog with{secret=""},"rules","basis",callDate:"2026-11-20T10:00:00+03:00"));
+store.Save(new Job("page-b","PAGE-B.wav","Борис",DateTimeOffset.Now.ToString("O"),"b.wav","ready",pageTranscript,pageAnalysis,"",audio with{secret=""},dialog with{secret=""},"rules","basis",review:JsonSerializer.Serialize(new{conflict=true}),callDate:"2026-11-21T10:00:00+03:00"));
+store.Save(new Job("page-c","PAGE-C.wav","Анна",DateTimeOffset.Now.ToString("O"),"c.wav","error",pageTranscript,quietAnalysis,"",audio with{secret=""},dialog with{secret=""},"rules","basis",callDate:"2026-11-22T10:00:00+03:00"));
+using var pageQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=1,pageSize=2,topic="page-topic-7741"}));
+var first=store.Page(pageQuery.RootElement);
+if(first.total!=3||first.items.Count!=2||first.items[0].id!="page-c")throw new Exception("First page is not the newest two calls");
+if(JsonSerializer.Serialize(first).Contains(pageTranscript))throw new Exception("Call list included a transcript");
+if(store.Get("page-a").transcript!=pageTranscript)throw new Exception("Opened call lost its transcript");
+using var secondQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=2,pageSize=2,topic="page-topic-7741"}));
+if(store.Page(secondQuery.RootElement).items.Count!=1)throw new Exception("Second page lost the remaining call");
+using var personQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=1,pageSize=50,topic="page-topic-7741",person="Анна"}));
+var anna=store.Page(personQuery.RootElement);
+if(anna.total!=2||anna.ids.Count!=2||!anna.ids.Contains("page-a"))throw new Exception("Operator filter did not keep the matching calls");
+using var violationQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=1,pageSize=50,topic="page-topic-7741",violation=true}));
+var violated=store.Page(violationQuery.RootElement);
+if(violated.total!=1||violated.items[0].id!="page-b"||!violated.items[0].conflict||violated.stats.Single(s=>s.title=="PAGE-B.wav").wrong!=1)throw new Exception("Violation page or summary count is wrong");
+if(!JsonSerializer.Serialize(violated.stats).Contains("\"fixed\":"))throw new Exception("Summary counter was not named fixed");
+using var invertedQuery=JsonDocument.Parse(JsonSerializer.Serialize(new{page=1,pageSize=50,topic="page-topic-7741",from="2026-11-22",to="2026-11-20"}));
+if(!store.Page(invertedQuery.RootElement).inverted||store.Page(invertedQuery.RootElement).total!=0)throw new Exception("Inverted dates still returned calls");
+try{store.Get("missing-page");throw new Exception("Missing call was opened");}catch(InvalidOperationException){}
+Console.WriteLine("List page: fifty-row pages, filters and transcript loaded only for the opened call OK");
 class FixtureHandler(Func<HttpRequestMessage,string> reply):HttpMessageHandler{
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(reply(request),Encoding.UTF8,"application/json")});
 }

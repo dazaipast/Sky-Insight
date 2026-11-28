@@ -94,10 +94,24 @@ public static class ReportWriter
             sheet.Columns(1,used.ColumnCount()).Width=24;sheet.Column(1).Width=36;
             if(sheet.Name=="Сведения")sheet.Column(2).Width=100;
             for(int row=2;row<=used.RowCount();row++){token.ThrowIfCancellationRequested();sheet.Row(row).AdjustToContents(1,used.ColumnCount(),24,180);}
-            if(sheet.Name=="Проверки")for(int row=2;row<=used.RowCount();row++){
-                var status=sheet.Cell(row,12).GetString();
-                sheet.Cell(row,12).Style.Font.FontColor=XLColor.FromHtml(status=="выполнено полностью"?"#166534":status=="не выполнено"?"#991B1B":"#4B5563");
+            foreach(var title in sheet.Name=="Звонки"?new[]{"Исход модели","Конфликт модели","Итоговый конфликт","Исход руководителя","Состояние"}:sheet.Name=="Проверки"?new[]{"Полнота","Корректность","Применимость","Исходная оценка","Исправленная оценка","Исправленная корректность"}:Array.Empty<string>()){
+                int column=0;for(int i=1;i<=used.ColumnCount();i++)if(sheet.Cell(1,i).GetString()==title){column=i;break;}
+                if(column==0)continue;
+                for(int row=2;row<=used.RowCount();row++)PaintStatus(sheet.Cell(row,column));
             }
+        }
+        static void PaintStatus(IXLCell cell){
+            var (fill,font)=cell.GetString() switch{
+                "выполнено полностью" or "соответствует справочнику" or "Клиент согласился" or "ready"=>("#DCFCE7","#166534"),
+                "выполнено частично" or "несоответствие исправлено" or "Клиент ушёл" or "interrupted" or "да"=>("#FEF3C7","#92400E"),
+                "не выполнено" or "обнаружено несоответствие" or "error" or "cancelled"=>("#FEE2E2","#991B1B"),
+                "недостаточно данных" or "Недостаточно данных" or "требует проверки" or "Требует проверки" or "не проверено" or "queued" or "transcribing" or "analyzing"=>("#E5E7EB","#374151"),
+                "не применимо" or "Не применимо"=>("#F3F4F6","#6B7280"),
+                _=>("", "")
+            };
+            if(fill.Length==0)return;
+            cell.Style.Fill.BackgroundColor=XLColor.FromHtml(fill);
+            cell.Style.Font.FontColor=XLColor.FromHtml(font);
         }
         var temporary=file+"."+Guid.NewGuid()+".tmp.xlsx";
         try{token.ThrowIfCancellationRequested();book.SaveAs(temporary);token.ThrowIfCancellationRequested();File.Move(temporary,file,true);}

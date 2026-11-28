@@ -25,6 +25,9 @@ using(var book=new XLWorkbook(file)){
  if(book.Worksheet("Звонки").Cell(2,4).HasFormula||book.Worksheet("Звонки").Cell(2,4).GetString()!=job.person)throw new Exception("Formula injection");
  if(book.Worksheet("Звонки").Cell(2,3).DataType!=XLDataType.DateTime||book.Worksheet("Звонки").Cell(2,6).DataType!=XLDataType.TimeSpan)throw new Exception("Wrong date/duration types");
  if(book.Worksheet("Проверки").Cell(2,12).GetString()!="выполнено полностью"||book.Worksheet("Проверки").Cell(2,21).GetString()!="выполнено частично"||book.Worksheet("Проверки").Cell(2,24).GetString()!="соответствует справочнику")throw new Exception("Original/manual check export mixed");
+ int Argb(IXLCell cell){var color=cell.Style.Fill.BackgroundColor;return color.ColorType==XLColorType.Color?color.Color.ToArgb():0;}
+ if(Argb(book.Worksheet("Проверки").Cell(2,12))!=XLColor.FromHtml("#DCFCE7").Color.ToArgb()||Argb(book.Worksheet("Проверки").Cell(2,21))!=XLColor.FromHtml("#FEF3C7").Color.ToArgb()||Argb(book.Worksheet("Проверки").Cell(2,24))!=XLColor.FromHtml("#DCFCE7").Color.ToArgb())throw new Exception("Check statuses have no color");
+ if(Argb(book.Worksheet("Звонки").Cell(2,4))!=0)throw new Exception("Operator name was colored as a status");
  var chunks=book.Worksheet("Полные тексты").RowsUsed().Skip(1).Select(r=>r.Cell(6).GetString());
  if(string.Concat(chunks)!=new string('я',40000))throw new Exception("Long text lost");
  if(book.Worksheet("Звонки").AutoFilter.IsEnabled!=true||book.Worksheet("Звонки").SheetView.SplitRow!=1)throw new Exception("Missing filters/frozen header");
@@ -41,6 +44,8 @@ using(var book=new XLWorkbook(conflictFile)){
  int Column(IXLWorksheet sheet,string title){for(int i=1;i<=sheet.Row(1).LastCellUsed()!.Address.ColumnNumber;i++)if(sheet.Cell(1,i).GetString()==title)return i;throw new Exception("Missing column "+title);}
  var calls=book.Worksheet("Звонки");var model=Column(calls,"Конфликт модели");var final=Column(calls,"Итоговый конфликт");var done=Column(calls,"Выполнено");var partial=Column(calls,"Частично");
  if(calls.Cell(2,model).GetString()!="да"||calls.Cell(2,final).GetString()!="нет")throw new Exception("Cleared conflict was not separated from the model flag");
+ int Argb(IXLCell cell){var color=cell.Style.Fill.BackgroundColor;return color.ColorType==XLColorType.Color?color.Color.ToArgb():0;}
+ if(Argb(calls.Cell(2,model))!=XLColor.FromHtml("#FEF3C7").Color.ToArgb()||Argb(calls.Cell(2,final))==XLColor.FromHtml("#FEF3C7").Color.ToArgb())throw new Exception("Conflict flag color is missing or paints «нет»");
  if(calls.Cell(3,model).GetString()!="нет"||calls.Cell(3,final).GetString()!="да")throw new Exception("Manual conflict was not exported");
  if(calls.Cell(2,done).GetValue<int>()!=1||calls.Cell(3,done).GetValue<int>()!=1||calls.Cell(2,partial).GetValue<int>()!=0)throw new Exception("Manual conflict changed checklist counters");
  if(!book.Worksheet("Сведения").CellsUsed().Any(cell=>cell.GetString().Contains("Правка руководителя не переписывает JSON модели.")))throw new Exception("Outcome rule missing from the info sheet");
