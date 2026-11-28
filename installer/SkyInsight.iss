@@ -1,5 +1,6 @@
-; Имена мьютексов совпадают с DeploymentGuard.cs.
-; Running держит открытое приложение. Installing держит сам установщик.
+; Running совпадает с DeploymentGuard.RunningMutex.
+; Installing совпадает с DeploymentGuard.InstallingMutex и отпускается до запуска программы.
+; Setup только не даёт запустить второй установщик.
 
 #define AppVersion "0.2.8"
 #define PublishDir "..\release\publish"
@@ -31,7 +32,7 @@ Compression=lzma2
 SolidCompression=yes
 ShowLanguageDialog=no
 AppMutex=Local\SkyInsight.Running
-SetupMutex=Local\SkyInsight.Installing
+SetupMutex=Local\SkyInsight.Setup
 AllowNoIcons=no
 
 [Languages]
@@ -46,11 +47,57 @@ Source: "{#WebViewInstaller}"; DestDir: "{tmp}"; Flags: deleteafterinstall
 
 [Icons]
 Name: "{autoprograms}\Sky Insight"; Filename: "{app}\SkyInsight.exe"
+Name: "{autodesktop}\Sky Insight"; Filename: "{app}\SkyInsight.exe"
 
 [Run]
 Filename: "{app}\SkyInsight.exe"; Description: "Запустить Sky Insight"; Flags: nowait postinstall skipifsilent
 
 [Code]
+var
+  InstallingMutex: THandle;
+
+function CreateMutex(lpMutexAttributes: Cardinal; bInitialOwner: Boolean; lpName: String): THandle;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+procedure HoldInstalling;
+begin
+  if InstallingMutex = 0 then
+    InstallingMutex := CreateMutex(0, False, 'Local\SkyInsight.Installing');
+end;
+
+procedure ReleaseInstalling;
+begin
+  if InstallingMutex <> 0 then
+  begin
+    CloseHandle(InstallingMutex);
+    InstallingMutex := 0;
+  end;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  HoldInstalling;
+  Result := True;
+end;
+
+procedure DeinitializeSetup;
+begin
+  ReleaseInstalling;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  HoldInstalling;
+  Result := True;
+end;
+
+procedure DeinitializeUninstall;
+begin
+  ReleaseInstalling;
+end;
+
 function WebView2Ready: Boolean;
 var
   Version: String;
@@ -68,12 +115,14 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
 begin
-  if (CurStep <> ssPostInstall) or WebView2Ready then Exit;
-  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'), '/silent /install', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+  if CurStep <> ssPostInstall then Exit;
+  if not WebView2Ready then
   begin
-    MsgBox('Не удалось запустить установку WebView2.', mbError, MB_OK);
-    Exit;
+    if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe'), '/silent /install', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+      MsgBox('Не удалось запустить установку WebView2.', mbError, MB_OK)
+    else if (ResultCode <> 0) and (ResultCode <> 3010) then
+      MsgBox('Компонент WebView2 не установился (код ' + IntToStr(ResultCode) + '). Sky Insight откроется после того, как этот компонент будет установлен.', mbError, MB_OK);
   end;
-  if (ResultCode <> 0) and (ResultCode <> 3010) then
-    MsgBox('Компонент WebView2 не установился (код ' + IntToStr(ResultCode) + '). Sky Insight откроется после того, как этот компонент будет установлен.', mbError, MB_OK);
+  {Отпустить до страницы «Готово»: иначе запуск в конце видит незавершённую установку и сразу закрывается.}
+  ReleaseInstalling;
 end;
