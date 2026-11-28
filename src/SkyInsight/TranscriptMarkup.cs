@@ -2,6 +2,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 namespace SkyInsight;
 public static class TranscriptMarkup
@@ -18,5 +20,16 @@ public static class TranscriptMarkup
             content=Regex.Replace(content,@"^(?:Оператор|Клиент|Участник [^:]{1,60}|Канал [^:]{1,60}|Speaker [^:]{1,60}): *","",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
             return prefix+(role=="оператор"?"Оператор":role=="клиент"?"Клиент":"Участник ?")+": "+content;
         }));
+    }
+    public static string ApplyRoles(string segments,IReadOnlyDictionary<int,string> roles){
+        if(string.IsNullOrWhiteSpace(segments))return string.IsNullOrWhiteSpace(segments)?"[]":segments;
+        JsonNode? root;
+        try{root=JsonNode.Parse(segments);}catch(JsonException){return segments;}
+        if(root is not JsonArray rows)return segments;
+        for(var i=0;i<rows.Count;i++){
+            if(rows[i] is not JsonObject item||!roles.TryGetValue(i,out var role))continue;
+            item["role"]=role;
+        }
+        return rows.ToJsonString();
     }
 }

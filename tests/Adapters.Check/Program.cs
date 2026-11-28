@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SkyInsight;
 
+Connections.PollPauseMilliseconds=1;
 var analysis="""{"outcome":"Согласие","checks":[]}""";
 foreach(var provider in new[]{"openai","yandex","anthropic","gemini","mistral","deepseek","qwen","gigachat","local","compatible"}){
  var endpoint=provider switch{
@@ -91,11 +92,103 @@ using(var http=new HttpClient(postHandler)){
  if(postHandler.Attempts!=1)throw new Exception("Paid POST was repeated");
 }
 Console.WriteLine("Transient GET retry and no automatic paid POST retry OK");
+Connections.PollLimit=2;
+var saluteFile=Path.Combine(Path.GetTempPath(),"synthetic-salute-"+Guid.NewGuid()+".wav");
+File.WriteAllBytes(saluteFile,new byte[2_000_001]);
+var saluteRemote="";int uploads=0,creates=0,polls=0;
+Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
+ var path=request.RequestUri!.AbsolutePath;
+ if(path.EndsWith("data:upload")){uploads++;return """{"result":{"request_file_id":"file-1"}}""";}
+ if(path.EndsWith("speech:async_recognize")){creates++;return """{"result":{"id":"task-1","status":"NEW"}}""";}
+ if(path.EndsWith("task:get")){polls++;return polls==1?"""{"result":{"id":"task-1","status":"RUNNING"}}""":"""{"result":{"id":"task-1","status":"DONE","response_file_id":"out-1"}}""";}
+ return """[{"results":[{"normalized_text":"длинный звонок","start":"1.5s","end":"2.5s"}]}]""";
+}));
+var salute=new Connection("test","test","salute","audio","https://smartspeech.sber.ru/rest/v1","general","","synthetic-key",true,true);
+try{
+ var saluteText=await Connections.Transcribe(salute,saluteFile,id=>saluteRemote=id);
+ if(saluteRemote!="salute:file-1:task-1"||!saluteText.Contains("длинный звонок")||uploads!=1||creates!=1)throw new Exception("SaluteSpeech async id was not stored before polling");
+ polls=0;
+ var again=await Connections.Transcribe(salute,saluteFile,null,saluteRemote);
+ if(!again.Contains("длинный звонок")||uploads!=1||creates!=1)throw new Exception("SaluteSpeech resume uploaded the file again");
+ Console.WriteLine("SaluteSpeech async id persistence and resume without a second upload OK");
+}finally{File.Delete(saluteFile);}
+uploads=0;
+File.WriteAllBytes(file,new byte[]{0,1});
+Connections.TestClientFactory=_=>new HttpClient(new StatusHandler(HttpStatusCode.NotFound));
+try{await Connections.Transcribe(salute,file,null,"salute:file-1:missing");throw new Exception("Expired SaluteSpeech id was accepted");}
+catch(InvalidOperationException ex){if(!ex.Message.Contains("не отправлялся"))throw new Exception("Expired SaluteSpeech id sent the file again");}
+Console.WriteLine("Expired SaluteSpeech id does not upload again OK");
+int recognizePosts=0;
+Connections.PollLimit=1;
+Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
+ if(request.RequestUri!.AbsolutePath.EndsWith("recognizeFileAsync")){recognizePosts++;return """{"id":"op-wait","done":false}""";}
+ return """{"done":false}""";
+}));
+File.WriteAllBytes(file,new byte[]{0,1});
+try{
+ try{await Connections.Transcribe(yandex,file);throw new Exception("Unfinished SpeechKit operation returned text");}catch(InvalidOperationException){}
+ try{await Connections.Transcribe(yandex,file,null,"op-wait");}catch(InvalidOperationException){}
+ if(recognizePosts!=1)throw new Exception("Unfinished SpeechKit operation started another recognizeFileAsync");
+ Console.WriteLine("SpeechKit unfinished operation does not send a second file OK");
+}finally{File.Delete(file);}
+var drop=new DropHandler();
+using(var http=new HttpClient(drop)){
+ try{await Connections.Send(http,yandex,"recognizeFileAsync",new StringContent("{}"));throw new Exception("Dropped POST succeeded");}catch(InvalidOperationException ex){if(!ex.Message.Contains("вторую платную"))throw;}
+ if(drop.Attempts!=1)throw new Exception("Ambiguous POST was repeated");
+}
+var unavailable=new StatusSeriesHandler(HttpStatusCode.ServiceUnavailable);
+using(var http=new HttpClient(unavailable)){
+ using var response=await Connections.Send(http,yandex,"operations/test",null,HttpMethod.Get);
+ if(unavailable.Attempts!=2)throw new Exception("GET 503 was not retried");
+}
+var paid=new StatusSeriesHandler(HttpStatusCode.ServiceUnavailable);
+using(var http=new HttpClient(paid)){
+ try{await Connections.Send(http,yandex,"recognizeFileAsync",new StringContent("{}"));}catch(InvalidOperationException){}
+ if(paid.Attempts!=1)throw new Exception("POST 503 was repeated");
+}
+Console.WriteLine("POST drop and 503 stay single-shot; GET 503 retries OK");
+Connections.PollLimit=3;
+var oauth=salute with{auth="oauth",secret="authorization-key"};
+var oauthFile=Path.GetTempFileName();
+try{
+ Connections.TestClientFactory=_=>new HttpClient(new OAuthThenOkHandler());
+ var refreshed=await Connections.Transcribe(oauth,oauthFile,null,"salute:file-2:task-2");
+ if(!refreshed.Contains("после обновления токена")||OAuthThenOkHandler.Uploads!=0||OAuthThenOkHandler.OAuthCalls!=2)throw new Exception("Expired SaluteSpeech token was not refreshed, or the file was sent again");
+ Console.WriteLine("Expired SaluteSpeech token refreshes on GET and does not upload OK");
+}finally{File.Delete(oauthFile);}
+Connections.PollLimit=40;
 Console.WriteLine("Origin validation OK. All checks use synthetic fixtures; no remote requests.");
 class FixtureHandler(Func<HttpRequestMessage,string> reply):HttpMessageHandler{
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(reply(request),Encoding.UTF8,"application/json")});
 }
 
+class StatusHandler(HttpStatusCode code):HttpMessageHandler{
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)=>Task.FromResult(new HttpResponseMessage(code){Content=new StringContent("{}")});
+}
+class StatusSeriesHandler(HttpStatusCode first):HttpMessageHandler{
+ public int Attempts;
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken){
+  Attempts++;
+  var code=Attempts==1?first:HttpStatusCode.OK;
+  return Task.FromResult(new HttpResponseMessage(code){Content=new StringContent("{}")});
+ }
+}
+class DropHandler:HttpMessageHandler{
+ public int Attempts;
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken){Attempts++;throw new HttpRequestException("reset");}
+}
+class OAuthThenOkHandler:HttpMessageHandler{
+ public static int Uploads;public static int OAuthCalls;public static int Gets;
+ protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken){
+  var path=request.RequestUri!.AbsolutePath;
+  if(request.RequestUri.Host.Contains("sberbank.ru")){OAuthCalls++;return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"access_token":"synthetic-bearer"}""")});}
+  if(path.Contains("data:upload")||path.Contains("async_recognize")){Uploads++;return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("{}")});}
+  Gets++;
+  if(path.Contains("task:get")&&Gets==1)return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized){Content=new StringContent("{}")});
+  if(path.Contains("task:get"))return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""{"result":{"status":"DONE","response_file_id":"out-2"}}""")});
+  return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent("""[{"results":[{"normalized_text":"после обновления токена"}]}]""")});
+ }
+}
 class RetryHandler:HttpMessageHandler{
  public int Attempts;
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){

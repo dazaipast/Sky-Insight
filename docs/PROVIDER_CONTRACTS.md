@@ -12,16 +12,20 @@
 ## Распознавание
 
 - OpenAI/Voxtral/совместимый сервер: multipart POST audio/transcriptions. Для diarize запрашивается diarized_json, для whisper-1 — verbose_json.
-- SpeechKit v3: recognizeFileAsync → сохранение remote ID → operations/{id} → getRecognition, разбор JSONL. Поддерживаемые контейнеры WAV PCM16, MP3, OGG/Opus.
+- SpeechKit v3: recognizeFileAsync → сохранение remote ID → operations/{id} → getRecognition, разбор JSONL. Поддерживаемые контейнеры WAV PCM16, MP3, OGG/Opus. Документация v3 принимает либо `content` целиком (до 60 МБ в теле запроса), либо `uri` файла в Object Storage. Потоковой загрузки тела нет, поэтому файл в пределах общего потолка 24 МБ по-прежнему уходит целиком в `content`. URI бакета не используется: программа не кладёт запись клиента в Object Storage. M4A и FLAC перед отправкой преобразуются отдельным процессом FFmpeg в WAV рядом с оригиналом; WAV, OGG и MP3 не перекодируются.
 - SpeechKit v1: сохранена поддержка короткого OGG/Opus.
 - Deepgram: POST listen, русский язык, smart_format/diarize/utterances.
 - AssemblyAI: upload → transcript → polling transcript/{id}. Remote ID сохраняется.
 - Azure: multipart Fast transcription API.
 - Google Cloud Speech v1: синхронный speech:recognize.
-- SaluteSpeech: синхронный speech:recognize, до 2 МБ/одной минуты.
+- SaluteSpeech, сверено с документацией от 5 марта 2026 (приём запросов открыт): короткий файл до 2 МБ и одной минуты по-прежнему идёт в синхронный `speech:recognize`. Более длинный файл: `POST /rest/v1/data:upload` (`request_file_id`) → `POST /rest/v1/speech:async_recognize` (`result.id`) → `GET /rest/v1/task:get?id=` → `GET /rest/v1/data:download?response_file_id=`. Загруженный файл и результат хранятся 72 часа. Оба идентификатора пишутся в `remoteId` вида `salute:{fileId}:{taskId}` до опроса. Протухший или неизвестный id не вызывает новую загрузку. Отмена в программе останавливает только местное ожидание: отдельный `task:cancel` не вызывается.
 - Whisper/Parakeet локально требуют заранее работающего audio/transcriptions сервера.
 
-Общий текущий предел файла — 24 МБ. Ограничения конкретного API могут быть меньше. Расширение файла не гарантирует правильный кодек. FFmpeg в поставку ещё не включён.
+Общий текущий предел файла — 24 МБ. Он не поднят. Перед копией в `Audio/` проверяется свободное место. Ограничения конкретного API могут быть меньше. Расширение файла не гарантирует кодек.
+
+FFmpeg запускается отдельным процессом из очереди, не из интерфейса, и только если выбранный адаптер не принимает контейнер. Одновременно не больше одного процесса; отмена задачи и выход программы его завершают. Оригинал в `Audio/` не затирается, рядом пишется `*.prepared.wav`. Бинарник в `installer/` не добавлен: чужая сборка без прочитанной лицензии туда не кладётся. Программа ищет `ffmpeg.exe` рядом с собой или в PATH.
+
+Поля задачи для напарника, карточку не менял: `segments` (массив `id`, `startSeconds`, `endSeconds`, `speaker`, `role`, `confidence`, `defect`) и `transfer` (`local`, `sent`, `waiting`, `downloaded`). Строка `transcript` и прежние поля анализа на месте. `defect` пустой, если адаптер не сообщил дефект. Дефектный интервал не ставит `conflict` и не переводит пункт в «не выполнено». `transfer=sent` при пустом идентификаторе шага — состояние «нужно решение», новый POST не отправляется.
 
 ## Источники
 
