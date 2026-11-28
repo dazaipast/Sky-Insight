@@ -65,6 +65,11 @@ public sealed class JobStore
         while(reader.Read())result.Add(new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11)));
         return result;
     }
+    public int ActiveCount(){
+        using var db=Open();using var cmd=db.CreateCommand();
+        cmd.CommandText="SELECT COUNT(*) FROM jobs WHERE json_extract(payload,'$.state') IN ('queued','transcribing','analyzing')";
+        return Convert.ToInt32(cmd.ExecuteScalar());
+    }
     static Job WithoutSecrets(Job job)=>job with{audio=job.audio with{secret=""},dialog=job.dialog with{secret=""}};
     static string ReadText(SqliteDataReader reader,int index)=>reader.IsDBNull(index)?"":reader.GetString(index);
     static double ReadNumber(SqliteDataReader reader,int index){
