@@ -75,8 +75,8 @@ try{
   foreach(var row in meta.RootElement.EnumerateArray())if(row.GetProperty("startSeconds").ValueKind!=JsonValueKind.Null||row.GetProperty("role").GetString()!="")throw new Exception("Plain server output fabricated roles/timestamps");
  }
  Console.WriteLine("Server plain transcript: stable numbered fragments, decimal preserved, unknown time/roles OK");
- foreach(var provider in new[]{"openai","yandex","salute","google","deepgram","assembly","azure","local"}){
-  var endpoint=provider switch{"openai"=>"https://api.openai.com/v1","yandex"=>"https://stt.api.cloud.yandex.net/speech/v1","salute"=>"https://smartspeech.sber.ru/rest/v1","google"=>"https://speech.googleapis.com/v1","deepgram"=>"https://api.deepgram.com/v1","assembly"=>"https://api.assemblyai.com/v2","azure"=>"https://test.api.cognitive.microsoft.com",_=>"http://127.0.0.1:8080/v1"};
+ foreach(var provider in new[]{"openai","yandex","salute","google","deepgram","assembly","azure","local","gigaam"}){
+  var endpoint=provider switch{"openai"=>"https://api.openai.com/v1","yandex"=>"https://stt.api.cloud.yandex.net/speech/v1","salute"=>"https://smartspeech.sber.ru/rest/v1","google"=>"https://speech.googleapis.com/v1","deepgram"=>"https://api.deepgram.com/v1","assembly"=>"https://api.assemblyai.com/v2","azure"=>"https://test.api.cognitive.microsoft.com","gigaam"=>"https://approved.example:8443/v1",_=>"http://127.0.0.1:8080/v1"};
   var connection=new Connection("test","test",provider,"audio",endpoint,"general","","synthetic-key",true,true);
   Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
    var path=request.RequestUri!.AbsolutePath;

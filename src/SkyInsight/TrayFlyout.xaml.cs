@@ -1,11 +1,9 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace SkyInsight;
@@ -25,7 +23,6 @@ public partial class TrayFlyout : Window
         this.exit = exit;
         this.active = active;
         InitializeComponent();
-        Mark.Source = AppMark();
         dismiss.Tick += (_, _) => { dismiss.Stop(); Hide(); };
         Activated += (_, _) => armed = true;
         Deactivated += (_, _) => { if (exiting || !armed) return; armed = false; Hide(); };
@@ -95,13 +92,5 @@ public partial class TrayFlyout : Window
         if (y + ActualHeight > bottom) y = bottom - ActualHeight;
         Left = x;
         Top = y;
-    }
-
-    static ImageSource AppMark()
-    {
-        var info = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/SkyInsight.ico"));
-        using var stream = info!.Stream;
-        var frames = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames;
-        return frames.OrderByDescending(frame => frame.PixelWidth).First();
     }
 }

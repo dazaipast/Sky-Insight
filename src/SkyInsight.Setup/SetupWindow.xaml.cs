@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace SkyInsight.Setup;
@@ -15,17 +16,24 @@ public partial class SetupWindow : Window {
     const uint Synchronize = 0x00100000;
 
     readonly SetupRequest request;
+    const int BarCount = 56;
+    const double BarStep = 3.08 / (BarCount - 1);
+    static readonly Color Accent = Color.FromRgb(0x67, 0xE8, 0xC3);
+    static readonly Color Dim = Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF);
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    readonly Rectangle[] levels = new Rectangle[BarCount];
+    readonly bool motion = MotionAllowed();
     DateTime started;
     bool busy;
     bool launchWhenDone;
-    double track;
 
     public SetupWindow(SetupRequest request) {
         this.request = request;
         InitializeComponent();
+        if (request.Preview) Topmost = true;
         Agreement.Text = ReadAgreement();
         NextButton.IsEnabled = false;
+        BuildLevels();
         clock.Tick += Tick;
         Loaded += (_, _) => PlayIntro();
         Closing += OnClosing;
@@ -61,6 +69,11 @@ public partial class SetupWindow : Window {
     }
 
     void ShowTerms() {
+        if (request.Preview) {
+            Accept.IsChecked = true;
+            Next_Click(this, new RoutedEventArgs());
+            return;
+        }
         Intro.Visibility = Visibility.Collapsed;
         Terms.Visibility = Visibility.Visible;
         NextButton.IsEnabled = Accept.IsChecked == true;
@@ -99,16 +112,14 @@ public partial class SetupWindow : Window {
         NextButton.Content = "Идёт установка";
         CancelButton.IsEnabled = false;
         CloseButton.IsEnabled = false;
+        Intro.Visibility = Visibility.Collapsed;
         Terms.Visibility = Visibility.Collapsed;
         Install.Visibility = Visibility.Visible;
-        Pulse();
+        Status.Visibility = Visibility.Visible;
         started = DateTime.UtcNow;
-        UpdateLayout();
-        track = ((FrameworkElement)Progress.Parent).ActualWidth;
-        if (track < 1) track = 360;
         clock.Start();
         if (request.Preview || string.IsNullOrWhiteSpace(request.SetupPath)) {
-            await Task.Delay(2600);
+            await Task.Delay(request.Preview ? 9000 : 2600);
             clock.Stop();
             Finish(request.Preview ? "Sky Insight установлен" : "Файл установки не передан.", request.Preview);
             return;
@@ -116,21 +127,21 @@ public partial class SetupWindow : Window {
         await RunInstall();
     }
 
-    void Pulse() {
-        PulseBar(RunBar1, 0);
-        PulseBar(RunBar2, 0.15);
-        PulseBar(RunBar3, 0.28);
-        PulseBar(RunBar4, 0.08);
-    }
-
-    static void PulseBar(System.Windows.Shapes.Rectangle bar, double delay) {
-        var scale = (ScaleTransform)bar.RenderTransform;
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.45, 1, TimeSpan.FromSeconds(0.55)) {
-            BeginTime = TimeSpan.FromSeconds(delay),
-            AutoReverse = true,
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-        });
+    void BuildLevels() {
+        for (var i = 0; i < levels.Length; i++) {
+            var bar = new Rectangle {
+                Height = 28,
+                Margin = new Thickness(1.5, 0, 1.5, 0),
+                RadiusX = 2,
+                RadiusY = 2,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Fill = new SolidColorBrush(Dim),
+                RenderTransformOrigin = new Point(0.5, 1),
+                RenderTransform = new ScaleTransform(1, 0.22)
+            };
+            levels[i] = bar;
+            Levels.Children.Add(bar);
+        }
     }
 
     async Task RunInstall() {
@@ -159,27 +170,46 @@ public partial class SetupWindow : Window {
         else Finish("Установка не завершилась (код " + code + ").", false);
     }
 
-    void Tick(object? sender, EventArgs e) {
-        var t = (DateTime.UtcNow - started).TotalSeconds;
-        var portion = 1 - Math.Exp(-t / 45.0);
-        Progress.Width = track * (0.06 + 0.86 * portion);
+    void Tick(object? sender, EventArgs e) => SetLevel(false);
+
+    void SetLevel(bool complete) {
+        var elapsed = complete || !motion ? 100.0 : (DateTime.UtcNow - started).TotalSeconds;
+        for (var i = 0; i < levels.Length; i++) {
+            var bar = levels[i];
+            var local = elapsed - i * BarStep;
+            var scale = (ScaleTransform)bar.RenderTransform;
+            scale.ScaleY = Sample(local);
+            var lit = local <= 0.35 ? 0 : local >= 0.84 ? 1 : (local - 0.35) / 0.49;
+            ((SolidColorBrush)bar.Fill).Color = Mix(Dim, Accent, lit);
+        }
+    }
+
+    static double Sample(double local) {
+        if (local <= 0.35) return 0.22;
+        if (local >= 4.9) return 0.78;
+        if (local <= 0.84) return Lerp(0.22, 1, Ease((local - 0.35) / 0.49));
+        if (local <= 1.26) return Lerp(1, 0.62, Ease((local - 0.84) / 0.42));
+        return Lerp(0.62, 0.78, Ease((local - 1.26) / 3.64));
+    }
+
+    static double Ease(double u) => u * u * (3 - 2 * u);
+
+    static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    static Color Mix(Color from, Color to, double t) {
+        byte Channel(byte a, byte b) => (byte)Math.Round(a + (b - a) * t);
+        return Color.FromRgb(Channel(from.R, to.R), Channel(from.G, to.G), Channel(from.B, to.B));
     }
 
     void Finish(string text, bool ok) {
         launchWhenDone = ok;
         busy = false;
-        Progress.Width = track;
+        SetLevel(true);
         Status.Text = text;
-        StopPulse();
         NextButton.Content = ok ? "Готово" : "Закрыть";
         NextButton.IsEnabled = true;
         CloseButton.IsEnabled = true;
         CancelButton.Visibility = Visibility.Collapsed;
-    }
-
-    void StopPulse() {
-        foreach (var bar in new[] { RunBar1, RunBar2, RunBar3, RunBar4 })
-            ((ScaleTransform)bar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, null);
     }
 
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e) {
@@ -187,7 +217,7 @@ public partial class SetupWindow : Window {
     }
 
     void LaunchApp() {
-        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Sky Insight", "SkyInsight.exe");
+        var exe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Sky Insight", "SkyInsight.exe");
         if (!File.Exists(exe)) return;
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
         start.Environment.Remove("DOTNET_ROOT");
@@ -201,6 +231,14 @@ public partial class SetupWindow : Window {
         CloseHandle(handle);
         return true;
     }
+
+    static bool MotionAllowed() {
+        var enabled = true;
+        return SystemParametersInfo(0x1042, 0, ref enabled, 0) && enabled;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint winIni);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern IntPtr OpenMutex(uint access, bool inherit, string name);
