@@ -14,6 +14,18 @@ namespace SkyInsight;
 
 public partial class MainWindow : Window
 {
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int size);
+    private void ApplyTitleTheme(bool dark){
+        var fill=(System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dark?"#27282B":"#F4F5F6")!;
+        var ink=(System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(dark?"#FFFFFF":"#142033")!;
+        if(TitleBar!=null){TitleBar.Background=fill;TitleLabel.Foreground=ink;MinimizeWindowButton.Foreground=ink;MaximizeWindowButton.Foreground=ink;CloseWindowButton.Foreground=ink;Background=fill;}
+var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle==IntPtr.Zero)return;int enabled=dark?1:0;DwmSetWindowAttribute(handle,20,ref enabled,4);int background=dark?0x002B2827:0x00F6F5F4;int foreground=dark?0x00FFFFFF:0x00332014;DwmSetWindowAttribute(handle,35,ref background,4);DwmSetWindowAttribute(handle,36,ref foreground,4);}
+    private void UpdateWindowInsets(){
+        // WindowChrome extends the maximized frame beyond the monitor work area.
+        var border=SystemParameters.WindowResizeBorderThickness;
+        WindowContent.Margin=WindowState==WindowState.Maximized?new Thickness(border.Left,border.Top,border.Right,border.Bottom):new Thickness(0);
+    }
     private System.Windows.Forms.NotifyIcon? trayIcon;
     private TrayFlyout? trayFlyout;
     private bool exitRequested;
@@ -23,8 +35,14 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        SourceInitialized+=(_,_)=>ApplyTitleTheme(true);
         connections.RememberCheck=jobs.RememberCheck;
         InitializeComponent();
+        StateChanged+=(_,_)=>UpdateWindowInsets();
+        Loaded+=(_,_)=>UpdateWindowInsets();
+        MinimizeWindowButton.Click+=(_,_)=>SystemCommands.MinimizeWindow(this);
+        MaximizeWindowButton.Click+=(_,_)=>{if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);else SystemCommands.MaximizeWindow(this);};
+        CloseWindowButton.Click+=(_,_)=>Close();
         using var iconStream = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/SkyInsight.ico")).Stream;
         trayIcon = new System.Windows.Forms.NotifyIcon { Icon = new System.Drawing.Icon(iconStream), Text = "Sky Insight", Visible = true };
         trayFlyout = new TrayFlyout(ShowMain, ExitFromTray, () => jobs.ActiveCount());
@@ -116,6 +134,7 @@ public partial class MainWindow : Window
             id = root.GetProperty("id").GetString();
             var action = root.GetProperty("action").GetString();
             if(action=="app.testExit"&&App.TestProfile){if(maintenanceTask!=null)await maintenanceTask;await jobs.ShutdownAsync();exitRequested=true;Reply(id,new{ok=true});Close();return;}
+            if(action=="app.theme"){ApplyTitleTheme(root.GetProperty("theme").GetString()!="light");Reply(id,new{ok=true});return;}
             AccessPolicy.Demand(action??"");
             if(action=="access.current"){Reply(id,AccessPolicy.Current());return;}
             if(maintenance)throw new InvalidOperationException("Выполняется очистка данных. Дождитесь завершения.");
@@ -153,18 +172,17 @@ public partial class MainWindow : Window
             if(action=="directory.archive"){directory.Archive(root.GetProperty("entityId").GetString()!,root.GetProperty("center").GetBoolean(),!root.TryGetProperty("archived",out var archived)||archived.GetBoolean());Reply(id,new{message="Состояние справочника обновлено; история звонков сохранена."});return;}
             if(action=="references.list"){Reply(id,new ReferenceStore().List());return;}
             if(action=="references.add"){var fact=new ReferenceStore().Add(root.GetProperty("key").GetString()??"",root.GetProperty("value").GetString()??"",root.GetProperty("unit").GetString()??"",root.GetProperty("source").GetString()??"",root.TryGetProperty("effectiveFrom",out var factFrom)?factFrom.GetString()??"":DateTime.Today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),root.TryGetProperty("effectiveUntil",out var factUntil)?factUntil.GetString()??"":"");Reply(id,new{message="Новая версия справочного значения сохранена.",fact});return;}
+            if(action=="references.delete"){new ReferenceStore().Delete(root.GetProperty("factId").GetString()!);Reply(id,new{message="Значение удалено из справочника."});return;}
             if(action=="references.archive"){new ReferenceStore().Archive(root.GetProperty("factId").GetString()!);Reply(id,new{message="Версия архивирована; снимки в истории сохранены."});return;}
             if(action=="regulations.list"){Reply(id,regulations.List());return;}
             if(action=="regulations.archive"){regulations.Archive(root.GetProperty("regulationId").GetString()!);Reply(id,new{message="Регламент архивирован. Старые результаты сохранены."});return;}
             if(action=="regulations.import"){
-                var picker=new Microsoft.Win32.OpenFileDialog{Filter="Регламенты|*.txt;*.docx;*.pdf"};
-                if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
-                var file=picker.FileName;
-                var name=root.GetProperty("name").GetString()??"";
-                var encoding=root.GetProperty("encoding").GetString()??"utf-8";
+                var files=e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f=>f.Path).ToArray();
+                if(files==null||files.Length==0){var picker=new Microsoft.Win32.OpenFileDialog{Filter="Регламенты|*.txt;*.docx;*.pdf",Multiselect=true};if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}files=picker.FileNames;}
+                var name=root.GetProperty("name").GetString()??"";var encoding=root.GetProperty("encoding").GetString()??"utf-8";
                 var from=root.TryGetProperty("effectiveFrom",out var start)?start.GetString()??"":"";var until=root.TryGetProperty("effectiveUntil",out var end)?end.GetString()??"":"";
-                var imported=await System.Threading.Tasks.Task.Run(()=>regulations.Import(file,name,encoding,from,until));
-                Reply(id,new{message="Регламент импортирован и доступен для анализа.",regulation=imported});return;
+                var imported=new List<Regulation>();foreach(var file in files){var title=files.Length>1?"":name;imported.Add(await Task.Run(()=>regulations.Import(file,title,encoding,from,until)));}
+                Reply(id,new{message="Импортировано регламентов: "+imported.Count,regulations=imported});return;
             }
             if(action=="jobs.coverage"){jobs.ConfirmCoverage(root.GetProperty("jobId").GetString()!,root.GetProperty("complete").GetBoolean(),root.GetProperty("transcriptComplete").GetBoolean(),root.GetProperty("reason").GetString()!);Reply(id,new{message="Проверка сохранена. Запустите повторный анализ."});return;}
             if(action=="jobs.duration"){jobs.SetDuration(root.GetProperty("jobId").GetString()!,root.GetProperty("duration").GetDouble());Reply(id,new{ok=true});return;}

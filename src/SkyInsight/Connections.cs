@@ -50,6 +50,12 @@ public sealed class Connections
             var items=Read();
             if(action=="connections.list")return List();
             if(action=="connections.audit")return Audit();
+            if(action=="connections.pingAll"){
+                var results=new List<object>();using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(8)};
+                foreach(var item in items){try{AccessPolicy.DemandProcessing(item.provider,item.endpoint);using var response=await client.GetAsync(item.endpoint,HttpCompletionOption.ResponseHeadersRead);results.Add(new{id=item.id,reachable=true,status=(int)response.StatusCode,message="Сервер отвечает · HTTP "+(int)response.StatusCode});}catch(Exception){results.Add(new{id=item.id,reachable=false,status=0,message="Нет ответа или адрес не разрешён"});}}
+                return new{results,message="Доступность серверов проверена. Работоспособность моделей проверяется отдельно."};
+            }
+
             var id=data.TryGetProperty("connectionId",out var ident)?ident.GetString():"";
             var old=items.Find(c=>c.id==id);
             if(action=="connections.delete"){if(old==null)throw new InvalidOperationException("Подключение не найдено.");items.Remove(old);WriteAudited(items,old.id,action);return new {message="Подключение удалено."};}
