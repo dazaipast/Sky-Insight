@@ -32,6 +32,12 @@ OBSERVED = действие наблюдается; POSSIBLE_MISMATCH = явно
     static JsonObject Enum(params string[] values)=>new(){["type"]="string",["enum"]=new JsonArray(values.Select(v=>(JsonNode?)JsonValue.Create(v)).ToArray())};
     static JsonObject Array(JsonObject item)=>new(){["type"]="array",["items"]=item};
     static JsonObject Object(params (string key,JsonObject value)[] fields){var props=new JsonObject();foreach(var f in fields)props[f.key]=f.value;return new(){["type"]="object",["properties"]=props,["required"]=new JsonArray(fields.Select(f=>(JsonNode?)JsonValue.Create(f.key)).ToArray()),["additionalProperties"]=false};}
+    public static JsonObject Schema(string regulation){
+        var schema=Schema();var ids=Requirements(regulation).Select(x=>x!["id"]!.GetValue<string>()).ToArray();
+        schema["properties"]!["checks"]!["items"]!["properties"]!["requirementId"]!["enum"]=new JsonArray(ids.Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
+        schema["properties"]!["operatorFlags"]!["items"]!["properties"]!["requirementId"]!["enum"]=new JsonArray(ids.Prepend("").Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
+        return schema;
+    }
     public static JsonObject Schema()=>Object(
         ("schemaVersion",Enum(Version)),("topic",Str()),("summary",Str()),("reason",Str()),
         ("outcome",Enum("AGREED","DECLINED","REVIEW_REQUIRED","INSUFFICIENT_DATA")),("conflict",new(){["type"]="boolean"}),
