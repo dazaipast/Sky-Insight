@@ -25,12 +25,15 @@ public static class AccessPolicy
     }
     public static bool ProcessingAllowed(AccessConfiguration? policy,string provider,string endpoint,DateTimeOffset now){
         if(!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri))return false;
+        if(policy==null)return uri.Scheme=="https"&&uri.UserInfo.Length==0&&uri.Query.Length==0&&uri.Fragment.Length==0||provider=="local"&&uri.IsLoopback&&uri.Scheme=="http";
         if(provider=="local"&&uri.IsLoopback)return true;
         if(uri.Scheme!="https"||uri.UserInfo.Length>0||uri.Query.Length>0||uri.Fragment.Length>0)return false;
-        return policy?.processing?.Any(permission=>permission!=null&&Uri.TryCreate(permission.endpoint,UriKind.Absolute,out var allowed)&&allowed.AbsoluteUri.TrimEnd('/')==uri.AbsoluteUri.TrimEnd('/')&&!string.IsNullOrWhiteSpace(permission.recipient)&&!string.IsNullOrWhiteSpace(permission.basis)&&(permission.region=="RU"||permission.foreignException)&&DateTimeOffset.TryParse(permission.expires,out var expires)&&expires>now)==true;
+        return policy.processing?.Any(permission=>permission!=null&&Uri.TryCreate(permission.endpoint,UriKind.Absolute,out var allowed)&&allowed.AbsoluteUri.TrimEnd('/')==uri.AbsoluteUri.TrimEnd('/')&&!string.IsNullOrWhiteSpace(permission.recipient)&&!string.IsNullOrWhiteSpace(permission.basis)&&(permission.region=="RU"||permission.foreignException)&&DateTimeOffset.TryParse(permission.expires,out var expires)&&expires>now)==true;
     }
     public static void DemandProcessing(string provider,string endpoint){
-        if(!ProcessingAllowed(Load(),provider,endpoint,DateTimeOffset.Now))throw new InvalidOperationException("Внешний получатель не допущен действующей политикой организации. Нужны адрес, получатель, регион, основание и срок разрешения; обратитесь к администратору.");
+        var policy=Load();
+        if(ProcessingAllowed(policy,provider,endpoint,DateTimeOffset.Now))return;
+        throw new InvalidOperationException(policy==null?"Обычный HTTP допускается только для локального сервера на этом компьютере. Для внешнего сервера нужен HTTPS.":"Внешний получатель не допущен действующей политикой организации. Нужны адрес, получатель, регион, основание и срок разрешения; обратитесь к администратору.");
     }
     public static AccessRights Current(){
         using var identity=WindowsIdentity.GetCurrent();var principal=new WindowsPrincipal(identity);var sid=identity.User?.Value??throw new InvalidOperationException("Не определён Windows SID пользователя.");

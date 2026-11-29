@@ -74,6 +74,8 @@ dialog h2{margin-top:0}
  .native-call-detail{display:block!important}.native-call-detail *{color:black!important;animation:none!important;transition:none!important}
  .native-call-detail .cols{display:block!important}.native-call-detail section{break-inside:auto}
  .native-call-detail details{display:block!important}.native-call-detail details>*{display:block!important}
+ .app-audio-waves,[data-call],.call-journal,.app-toast,section:not([data-screen=calls]){display:none!important}
+ .analysis-workspace>section,.analysis-panel-content,.analysis-transcript-panel .transcript-text{height:auto!important;max-height:none!important;overflow:visible!important}
  .line{break-inside:avoid;border-color:#ccc!important}
 }
 

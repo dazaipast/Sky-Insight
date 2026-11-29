@@ -53,8 +53,8 @@
   const card=cards.get('studio');card.querySelector('[data-action=check]').click();
  };
  const logs=document.querySelector('[data-screen=logs]');if(!logs.querySelector('.note')){const note=document.createElement('p');note.className='note';note.textContent='События текущего сеанса: загрузки, обработка и ошибки.';logs.querySelector('h1').closest('.illustrated-heading').after(note);}
- const history=document.querySelector('[data-screen=history] .hint');if(history)history.textContent='В текущей версии здесь отображаются события демонстрационного импорта. Физические резервные копии пока не создаются.';
- const reports=document.querySelector('[data-screen=reports] .hint');if(reports)reports.textContent='Экспорт PDF и XLSX пока не подключён. Ниже указан планируемый состав отчётов.';
+ const history=document.querySelector('[data-screen=history] .hint');if(history)history.textContent='Резервная копия базы и записей создаётся на этом компьютере.';
+ const reports=document.querySelector('[data-screen=reports] .hint');if(reports)reports.textContent='Excel и PDF выгружаются из журнала и карточки звонка.';
  const rules=document.querySelector('[data-screen=rules]');if(rules){const action=document.createElement('button');action.className='page-action';action.textContent='Открыть библиотеку регламентов';action.onclick=()=>{show('storage');document.querySelector('.regulation-library').scrollIntoView({block:'start'});};rules.append(action);}
  const journal=document.querySelector('.call-journal');if(journal){const empty=document.createElement('p');empty.className='empty-description';empty.hidden=true;empty.textContent='По выбранным фильтрам звонков нет. Измените дату, оператора, тему, поиск или снимите фильтр статуса и нарушения.';journal.append(empty);const update=()=>{empty.hidden=[...journal.querySelectorAll('tbody tr')].some(r=>!r.hidden);};document.getElementById('q').addEventListener('input',update);document.querySelectorAll('[data-bucket-btn]').forEach(b=>b.addEventListener('click',update));update();}
  document.querySelectorAll('.call-table td:last-child button').forEach(button=>button.textContent='Подробнее');

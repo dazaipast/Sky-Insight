@@ -15,6 +15,7 @@ var now=DateTimeOffset.Parse("2026-11-28T12:00:00+03:00");var permit=new Process
 var processing=policy with{processing=new[]{permit}};
 if(!AccessPolicy.ProcessingAllowed(processing,"compatible",permit.endpoint,now))throw new Exception("Approved recipient denied");
 foreach(var invalid in new[]{processing with{processing=new[]{permit with{expires=now.AddDays(-1).ToString("O")}}},processing with{processing=new[]{permit with{basis=""}}},processing with{processing=new[]{permit with{region="US"}}}})if(AccessPolicy.ProcessingAllowed(invalid,"compatible",permit.endpoint,now))throw new Exception("Invalid recipient authorization accepted");
-if(AccessPolicy.ProcessingAllowed(null,"yandex","https://stt.api.cloud.yandex.net/stt/v3",now)||AccessPolicy.ProcessingAllowed(processing,"compatible","https://allowed.example/other",now))throw new Exception("Unapproved processing permitted");
+if(!AccessPolicy.ProcessingAllowed(null,"yandex","https://stt.api.cloud.yandex.net/stt/v3",now)||!AccessPolicy.ProcessingAllowed(null,"gigaam","https://192.168.0.136:8443/v1",now))throw new Exception("Standalone HTTPS connection denied");
+if(AccessPolicy.ProcessingAllowed(null,"yandex","http://stt.api.cloud.yandex.net/stt/v3",now)||AccessPolicy.ProcessingAllowed(processing,"compatible","https://allowed.example/other",now))throw new Exception("Unapproved processing permitted");
 if(!AccessPolicy.ProcessingAllowed(null,"local","http://127.0.0.1:8080/v1",now))throw new Exception("Loopback processing denied");
-Console.WriteLine("Processing policy: exact endpoint, recipient, basis, region and expiry enforced; external default denied OK");
+Console.WriteLine("Processing policy: standalone HTTPS allowed, managed list exact, loopback kept OK");

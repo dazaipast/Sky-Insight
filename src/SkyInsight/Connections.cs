@@ -300,7 +300,9 @@ public sealed class Connections
         var boundary="sky"+Guid.NewGuid().ToString("N");
         using var body=new MemoryStream();
         void Text(string value){var data=Encoding.UTF8.GetBytes(value);body.Write(data);}
+        if(fileField.IndexOfAny(['\r','\n','"'])>=0||fileName.IndexOfAny(['\r','\n','"'])>=0)throw new InvalidOperationException("Имя модели содержит недопустимые символы.");
         foreach(var field in fields){
+            if(field.Name.IndexOfAny(['\r','\n','"'])>=0||field.Value.IndexOfAny(['\r','\n'])>=0)throw new InvalidOperationException("Имя модели содержит недопустимые символы.");
             Text("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+field.Name+"\"\r\n\r\n"+field.Value+"\r\n");
         }
         Text("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+fileField+"\"; filename=\""+fileName+"\"\r\nContent-Type: "+fileType+"\r\n\r\n");

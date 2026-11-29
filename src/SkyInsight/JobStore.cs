@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="",string phase="full");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="",string phase="full",bool trial=false);
 public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
@@ -96,24 +96,25 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         }
     }
 
-    private sealed record JobSlice(string id,string person,string title,double duration,string callDate,string created,string state,string file,string analysis,string review,string operatorId,string error);
+    private sealed record JobSlice(string id,string person,string title,double duration,string callDate,string created,string state,string file,string analysis,string review,string operatorId,string error,bool trial);
     IEnumerable<JobSlice> Slices(SqliteConnection db,SqliteTransaction transaction,string[]? ids=null,int limit=50,int offset=0){
         using var cmd=db.CreateCommand();cmd.Transaction=transaction;
-        cmd.CommandText="SELECT json_extract(payload,'$.id'),json_extract(payload,'$.person'),json_extract(payload,'$.title'),json_extract(payload,'$.duration'),json_extract(payload,'$.callDate'),json_extract(payload,'$.created'),json_extract(payload,'$.state'),json_extract(payload,'$.file'),json_extract(payload,'$.analysis'),json_extract(payload,'$.review'),json_extract(payload,'$.operatorId'),json_extract(payload,'$.error') FROM job_list ORDER BY position DESC";
+        cmd.CommandText="SELECT json_extract(payload,'$.id'),json_extract(payload,'$.person'),json_extract(payload,'$.title'),json_extract(payload,'$.duration'),json_extract(payload,'$.callDate'),json_extract(payload,'$.created'),json_extract(payload,'$.state'),json_extract(payload,'$.file'),json_extract(payload,'$.analysis'),json_extract(payload,'$.review'),json_extract(payload,'$.operatorId'),json_extract(payload,'$.error'),json_extract(payload,'$.trial') FROM job_list ORDER BY position DESC";
         if(ids!=null){
             cmd.CommandText=cmd.CommandText.Replace("FROM job_list ORDER BY position DESC","FROM job_list WHERE id IN (SELECT value FROM json_each($ids)) ORDER BY position DESC LIMIT $limit OFFSET $offset");
             cmd.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(ids));cmd.Parameters.AddWithValue("$limit",limit);cmd.Parameters.AddWithValue("$offset",offset);
         }
         using var reader=cmd.ExecuteReader();
-        while(reader.Read())yield return new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11));
+        while(reader.Read())yield return new JobSlice(ReadText(reader,0),ReadText(reader,1),ReadText(reader,2),ReadNumber(reader,3),ReadText(reader,4),ReadText(reader,5),ReadText(reader,6),ReadText(reader,7),ReadText(reader,8),ReadText(reader,9),ReadText(reader,10),ReadText(reader,11),ReadFlag(reader,12));
     }
     public int ActiveCount(){
         using var db=Open();using var cmd=db.CreateCommand();
-        cmd.CommandText="SELECT COUNT(*) FROM jobs WHERE json_extract(payload,'$.state') IN ('queued','transcribing','analyzing')";
+        cmd.CommandText="SELECT COUNT(*) FROM jobs WHERE json_extract(payload,'$.state') IN ('queued','transcribing','analyzing','needs-analysis') AND coalesce(json_extract(payload,'$.trial'),0)=0";
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
     static Job WithoutSecrets(Job job)=>job with{audio=job.audio with{secret=""},dialog=job.dialog with{secret=""}};
     static string ReadText(SqliteDataReader reader,int index)=>reader.IsDBNull(index)?"":reader.GetString(index);
+    static bool ReadFlag(SqliteDataReader reader,int index){if(reader.IsDBNull(index))return false;var value=reader.GetValue(index);return value is bool flag?flag:value is long number?number!=0:value.ToString() is "1" or "true";}
     static double ReadNumber(SqliteDataReader reader,int index){
         if(reader.IsDBNull(index))return 0;
         var value=reader.GetValue(index);
@@ -136,11 +137,11 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
             var analysisRoot=analysis.RootElement;var reviewRoot=review.RootElement;
             var jobTopic=StringOf(analysisRoot,"topic");var jobPerson=job.person??"";
-            if(jobPerson.Length>0&&!operators.Contains(jobPerson))operators.Add(jobPerson);
-            if(jobTopic.Length>0&&!topics.Contains(jobTopic))topics.Add(jobTopic);
-            if(job.state=="ready")ready++;else if(job.state is "queued" or "transcribing" or "analyzing")listen++;else if(job.state is "error" or "cancelled" or "interrupted")errors++;
-            var conflict=ConflictOf(reviewRoot,analysisRoot);if(conflict)conflicts++;
-            stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job.callDate,job.created),job.state!="ready",FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??"Недостаточно данных",Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));
+            if(!job.trial&&jobPerson.Length>0&&!operators.Contains(jobPerson))operators.Add(jobPerson);
+            if(!job.trial&&jobTopic.Length>0&&!topics.Contains(jobTopic))topics.Add(jobTopic);
+            if(!job.trial){if(job.state=="ready")ready++;else if(job.state is "queued" or "transcribing" or "analyzing" or "needs-analysis")listen++;else if(job.state is "error" or "cancelled" or "interrupted")errors++;}
+            var conflict=ConflictOf(reviewRoot,analysisRoot);if(!job.trial&&conflict)conflicts++;
+            if(!job.trial){var outcome=FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??(job.state=="ready"?"Недостаточно данных":"");stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job.callDate,job.created),job.state!="ready",outcome,Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));}
             if(inverted)continue;
             var day=Day(job.callDate,job.created);
             if(from.Length>0&&string.CompareOrdinal(day,from)<0)continue;
@@ -150,7 +151,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             if(violation&&!Violation(analysisRoot,reviewRoot))continue;
             if(bucket is "queued" or "transcribing" or "analyzing" or "needs-analysis"){if(job.state!=bucket)continue;}
             if(bucket=="ready"&&job.state!="ready")continue;
-            if(bucket=="listen"&&job.state is not ("queued" or "transcribing" or "analyzing"))continue;
+            if(bucket=="listen"&&job.state is not ("queued" or "transcribing" or "analyzing" or "needs-analysis"))continue;
             if(bucket=="errors"&&job.state is not ("error" or "cancelled" or "interrupted"))continue;
             if(bucket=="conflict"&&!conflict)continue;
             if(search.Length>0&&!(jobPerson+" "+job.title+" "+jobTopic).ToLowerInvariant().Contains(search))continue;
@@ -159,7 +160,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var pages=Math.Max(1,(int)Math.Ceiling(matched.Count/(double)size));if(page>pages)page=pages;
         var items=Slices(db,transaction,matched.ToArray(),size,(page-1)*size).Select(job=>{
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
-            return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"outcome")??"Не определён",ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"));
+            return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"outcome")??(job.state=="ready"?"Не определён":""),ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"));
         }).ToList();
         transaction.Commit();
         return new JobPage(items,matched.Count,matched.Count==0?1:page,size,operators,topics,matched,allIds,ready,listen,errors,conflicts,inverted,stats);
@@ -221,7 +222,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var dialog=pool.Find(c=>c.id==input.GetProperty("dialog").GetString());
         if(audio==null||dialog==null||audio.kind!="audio"||dialog.kind!="dialog")throw new InvalidOperationException("Выберите подключения распознавания и анализа.");
         if(!audio.enabled||!dialog.enabled||!audio.verified||!dialog.verified||!audio.approved||!dialog.approved)throw new InvalidOperationException("Оба подключения должны быть включены, проверены и разрешены для этих данных.");
-        AccessPolicy.DemandProcessing(audio.provider,audio.endpoint);AccessPolicy.DemandProcessing(dialog.provider,dialog.endpoint);
+        AccessPolicy.DemandProcessing(audio.provider,audio.endpoint);
         var basis=input.GetProperty("basis").GetString()?.Trim()??"";
         var operatorId=input.GetProperty("operatorId").GetString();
         var directory=new DirectoryStore();
@@ -249,7 +250,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         }
         var blank=new Connection("trial","—","local",connection.kind=="audio"?"dialog":"audio","https://127.0.0.1/v1","—","","",false,false);
         var safe=connection with{secret=""};
-        var job=new Job(id,title,"Пробная проверка",DateTimeOffset.Now.ToString("O"),stored,"ready",transcript,analysis,"",connection.kind=="audio"?safe:blank,connection.kind=="dialog"?safe:blank,connection.kind=="dialog"?"Оператор должен представиться.":"","Пробная проверка подключения. Это не звонок из очереди.",regulationName:connection.kind=="dialog"?"Синтетический тест":"",segments:connection.kind=="audio"?Connections.CurrentSegments:"[]");
+        var job=new Job(id,title,"Пробная проверка",DateTimeOffset.Now.ToString("O"),stored,"ready",transcript,analysis,"",connection.kind=="audio"?safe:blank,connection.kind=="dialog"?safe:blank,connection.kind=="dialog"?"Оператор должен представиться.":"","Пробная проверка подключения. Это не звонок из очереди.",regulationName:connection.kind=="dialog"?"Синтетический тест":"",segments:connection.kind=="audio"?Connections.CurrentSegments:"[]",trial:true);
         Save(job);
         return id;
     }
@@ -305,7 +306,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                     copied.Add((item.hash,item.duration,id,storedName,title));
                 }
             }catch{foreach(var made in copied){var path=Path.Combine(AudioDirectory,made.storedName);if(File.Exists(path))File.Delete(path);}throw;}
-            try{SaveBatch(copied.Select(item=>new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId,regulationFrom:document.effectiveFrom,regulationUntil:document.effectiveUntil,references:referenceSnapshot,phase:"transcript")),false);}
+            try{SaveBatch(copied.Select(item=>new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId,regulationFrom:document.effectiveFrom,regulationUntil:document.effectiveUntil,references:referenceSnapshot,phase:"full")),false);}
             catch{foreach(var item in copied){var path=Path.Combine(AudioDirectory,item.storedName);if(File.Exists(path))File.Delete(path);}throw;}
             Changed?.Invoke();
             if(copied.Count==0)return new ImportResult("Новых файлов нет: повтор уже есть в списке.",0);
@@ -314,7 +315,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         });
     }
     private Dictionary<string,(string title,string created)> KnownHashes(){
-        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT json_extract(payload,'$.contentHash'),json_extract(payload,'$.title'),json_extract(payload,'$.created') FROM jobs WHERE coalesce(json_extract(payload,'$.contentHash'),'')<>'' ORDER BY rowid DESC";
+        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT hash,title,created FROM (SELECT json_extract(payload,'$.contentHash') hash,json_extract(payload,'$.title') title,json_extract(payload,'$.created') created,rowid pos FROM jobs WHERE coalesce(json_extract(payload,'$.contentHash'),'')<>'' UNION ALL SELECT json_extract(payload,'$.contentHash'),json_extract(payload,'$.title'),json_extract(payload,'$.created'),rowid FROM versions WHERE coalesce(json_extract(payload,'$.contentHash'),'')<>'') ORDER BY pos DESC";
         using var reader=cmd.ExecuteReader();var result=new Dictionary<string,(string,string)>();while(reader.Read())result.TryAdd(ReadText(reader,0),(ReadText(reader,1),ReadText(reader,2)));return result;
     }
     void RememberHashes(){
@@ -324,8 +325,11 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             var stored=Path.GetFileName(job.file??"");
             if(stored.Length==0||stored!=job.file)continue;
             var path=Path.Combine(AudioDirectory,stored);
-            if(!File.Exists(path))continue;
-            string hash;try{using var stream=File.OpenRead(path);hash=Convert.ToHexString(SHA256.HashData(stream));}catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}
+            string hash;
+            if(!File.Exists(path)){
+                using var lookup=Open();using var read=lookup.CreateCommand();read.CommandText="SELECT json_extract(payload,'$.contentHash') FROM versions WHERE jobId=$id AND length(coalesce(json_extract(payload,'$.contentHash'),''))=64 ORDER BY id DESC LIMIT 1";read.Parameters.AddWithValue("$id",job.id);
+                hash=read.ExecuteScalar() as string??"";if(hash.Length!=64)continue;
+            }else{try{using var stream=File.OpenRead(path);hash=Convert.ToHexString(SHA256.HashData(stream));}catch(IOException){continue;}catch(UnauthorizedAccessException){continue;}}
             using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="UPDATE jobs SET payload=json_set(payload,'$.contentHash',$hash) WHERE id=$id";
             cmd.Parameters.AddWithValue("$hash",hash);cmd.Parameters.AddWithValue("$id",job.id);cmd.ExecuteNonQuery();
         }
@@ -339,7 +343,8 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
     public void Retry(string id,Connections connections){
         var j=Get(id);
         if(j.state=="queued"||j.state=="transcribing"||j.state=="analyzing")throw new InvalidOperationException("Запись уже обрабатывается.");
-        Save(j with {state="queued",error=""});_=Run(connections);
+        var nextPhase=j.phase=="transcript"&&j.transcript.Length>0?"full":j.phase;
+        Save(j with {state="queued",error="",phase=nextPhase});_=Run(connections);
     }
     private static bool CredentialCompatible(Connection snapshot,Connection current)=>snapshot.provider==current.provider&&snapshot.kind==current.kind&&snapshot.auth==current.auth&&Uri.TryCreate(snapshot.endpoint.TrimEnd('/'),UriKind.Absolute,out var oldAddress)&&Uri.TryCreate(current.endpoint.TrimEnd('/'),UriKind.Absolute,out var newAddress)&&oldAddress.Equals(newAddress);
     internal async Task Run(Connections connections){
@@ -352,11 +357,9 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                 try{
                     if(job.transfer=="sent")throw new InvalidOperationException("Тело запроса могло уйти, идентификатор шага не записан. Нужно решение: повтор может создать вторую платную операцию. Новый запрос не отправлен.");
                     RegulationStore.ValidateCallDate(job.regulationFrom,job.regulationUntil,job.callDate);
-                    var pool=connections.Read();var a=pool.Find(c=>c.id==job.audio.id);var d=pool.Find(c=>c.id==job.dialog.id);
-                    if(d==null||!d.enabled||!d.approved||!d.verified)throw new InvalidOperationException("Подключение анализа отключено, не проверено или разрешение отозвано.");
-                    if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация подключения изменилась. Выберите подключение повторного анализа явно; новый ключ не отправлен по старому адресу.");
-                    AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
+                    var pool=connections.Read();
                     if(job.transcript.Length==0){
+                        var a=pool.Find(c=>c.id==job.audio.id);
                         if(a==null||!a.enabled||!a.approved||!a.verified)throw new InvalidOperationException("Подключение распознавания отключено, не проверено или разрешение отозвано.");
                         if(!CredentialCompatible(job.audio,a))throw new InvalidOperationException("Конфигурация распознавания изменилась. Старый снимок не совместим с новыми реквизитами; запрос не отправлен.");
                         AccessPolicy.DemandProcessing(job.audio.provider,job.audio.endpoint);
@@ -368,7 +371,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                         job=job with {transcript=recognition.text,segments=recognition.segments,transfer="downloaded"};Save(job);
                     }
                     if(job.phase=="transcript"){job=job with{state="needs-analysis",error=""};Save(job);continue;}
-                    d=connections.Read().Find(c=>c.id==job.dialog.id);
+                    var d=connections.Read().Find(c=>c.id==job.dialog.id);
                     if(d==null||!d.enabled||!d.approved||!d.verified)throw new InvalidOperationException("Разрешение на анализ отозвано или подключение больше не проверено.");
                     if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
                     AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
@@ -481,27 +484,36 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};
         if(picker.ShowDialog()!=true)return new{cancelled=true};
-        File.WriteAllText(picker.FileName,JsonSerializer.Serialize(List().Select(WithoutSecrets),new JsonSerializerOptions{WriteIndented=true}));
+        var all=List();
+        var rows=all.Where(job=>!job.trial&&job.state=="ready"&&job.analysis.Length>0).Select(job=>WithoutSecrets(job) with{transcript="",originalTranscript="",segments="[]",regulation="",textRoleMarkup=""}).ToList();
+        if(all.Count>0&&rows.Count==0)throw new InvalidOperationException("Нет завершённых звонков для выгрузки. Пробные и незавершённые записи не выгружаются.");
+        File.WriteAllText(picker.FileName,JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
         RecordActivity("JSON",null,null);
-        return new{message="Результаты экспортированы."};
+        return new{message=all.Count==rows.Count?"Результаты экспортированы.":$"Результаты экспортированы. Незавершённые и пробные не включены: {all.Count-rows.Count}."};
     }
 
+    int lastReportSkipped;
     public List<ReportVersion> ReportRows(string[]? ids=null,Dictionary<string,string>? selectedVersions=null,CancellationToken token=default){
         var result=new List<ReportVersion>();
         using var db=Open();using var transaction=db.BeginTransaction(deferred:true);
         var jobs=new List<Job>();
         using(var query=db.CreateCommand()){query.Transaction=transaction;query.CommandText=ids==null?"SELECT payload FROM jobs ORDER BY rowid DESC":"SELECT payload FROM jobs WHERE id IN (SELECT value FROM json_each($ids)) ORDER BY rowid DESC";if(ids!=null)query.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(ids));using var reader=query.ExecuteReader();while(reader.Read()){token.ThrowIfCancellationRequested();var job=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(0))!);jobs.Add(job);}}
         if(ids!=null&&ids.Distinct().Count()!=jobs.Count)throw new InvalidOperationException("Часть выбранных звонков уже отсутствует. Обновите список перед экспортом.");
+        lastReportSkipped=0;
         foreach(var job in jobs){
-            token.ThrowIfCancellationRequested();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
+            token.ThrowIfCancellationRequested();
+            if(job.trial){lastReportSkipped++;continue;}
+            using var cmd=db.CreateCommand();cmd.Transaction=transaction;
             var historical=selectedVersions!=null&&selectedVersions.TryGetValue(job.id,out var selected)?selected:null;
             cmd.CommandText=historical==null?"SELECT id,payload,created FROM versions WHERE jobId=$job ORDER BY id DESC LIMIT 1":"SELECT id,payload,created FROM versions WHERE jobId=$job AND id=$version";
             cmd.Parameters.AddWithValue("$job",job.id);if(historical!=null)cmd.Parameters.AddWithValue("$version",historical);
             using var reader=cmd.ExecuteReader();
             if(reader.Read()){var snapshot=WithoutSecrets(JsonSerializer.Deserialize<Job>(reader.GetString(1))!);result.Add(new(snapshot with{duration=job.duration>0?job.duration:snapshot.duration},reader.GetInt64(0).ToString(),reader.GetString(2)));}
             else if(historical!=null)throw new InvalidOperationException("Выбранная версия анализа не найдена.");
+            else if(job.state!="ready"||job.analysis.Length==0)lastReportSkipped++;
             else result.Add(new(job,"",""));
         }
+        if(jobs.Count>0&&result.Count==0)throw new InvalidOperationException("Нет завершённых звонков для отчёта. Пробные и незавершённые записи не выгружаются.");
         transaction.Commit();return result;
     }
     public async Task<object> ExportXlsx(string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default){
@@ -511,7 +523,8 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var file=picker.FileName;
         var count=await Task.Run(()=>{var rows=ReportRows(ids,versions,token);ReportWriter.Write(file,rows,token);return rows.Count;},token);
         RecordActivity("Excel",ids is {Length:1}?ids[0]:null,null);
-        return new{message=RecordExport("XLSX",count)?"Отчёт XLSX сохранён.":"Отчёт XLSX сохранён, но журнал экспорта недоступен."};
+        var note=lastReportSkipped>0?$" Незавершённые и пробные не включены: {lastReportSkipped}.":"";
+        return new{message=(RecordExport("XLSX",count)?"Отчёт XLSX сохранён.":"Отчёт XLSX сохранён, но журнал экспорта недоступен.")+note};
     }
     internal void WriteXlsx(string fileName,string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default)=>ReportWriter.Write(fileName,ReportRows(ids,versions,token),token);
 

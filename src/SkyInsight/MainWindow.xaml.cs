@@ -221,7 +221,9 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
             }
             if(action=="jobs.pdf"){
                 var jobId=root.TryGetProperty("jobId",out var jobNode)&&jobNode.ValueKind==JsonValueKind.String?jobNode.GetString():null;
-                if(string.IsNullOrWhiteSpace(jobId)||jobs.List().All(j=>j.id!=jobId))throw new InvalidOperationException("Запись не найдена.");
+                var printed=string.IsNullOrWhiteSpace(jobId)?null:jobs.List().Find(j=>j.id==jobId);
+                if(printed==null)throw new InvalidOperationException("Запись не найдена.");
+                if(printed.trial)throw new InvalidOperationException("Пробная проверка не выгружается в PDF.");
                 var picker=new Microsoft.Win32.SaveFileDialog{Filter="PDF|*.pdf",FileName="SkyInsight-call.pdf"};
                 if(picker.ShowDialog()!=true){Reply(id,new{cancelled=true});return;}
                 var success=await Browser.CoreWebView2.PrintToPdfAsync(picker.FileName);
