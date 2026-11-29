@@ -94,26 +94,57 @@ public static class ReportWriter
             ("Ограничения","Результаты ИИ требуют проверки. Технические дефекты и неизвестное авторство не являются доказательством нарушения.")
         };
         int infoRow=2;foreach(var item in settings)Row(info,infoRow++,item.Item1,item.Item2);
-        foreach(var sheet in book.Worksheets){
-            token.ThrowIfCancellationRequested();var used=sheet.RangeUsed();if(used==null)continue;
-            sheet.SheetView.FreezeRows(1);if(sheet.Name!="Сведения")sheet.SheetView.FreezeColumns(sheet.Name=="Доказательства"?3:4);used.SetAutoFilter();used.Style.Alignment.Vertical=XLAlignmentVerticalValues.Top;used.Style.Alignment.WrapText=true;
-            sheet.Row(1).Style.Font.Bold=true;sheet.Row(1).Style.Fill.BackgroundColor=XLColor.FromHtml("#E5E7EB");sheet.Row(1).Height=36;
-            sheet.Columns(1,used.ColumnCount()).Width=24;sheet.Column(1).Width=36;
-            if(sheet.Name=="Сведения")sheet.Column(2).Width=100;
-            for(int row=2;row<=used.RowCount();row++){token.ThrowIfCancellationRequested();sheet.Row(row).AdjustToContents(1,used.ColumnCount(),24,180);}
-            foreach(var title in sheet.Name=="Звонки"?new[]{"Исход модели","Конфликт модели","Итоговый конфликт","Исход руководителя","Состояние"}:sheet.Name=="Проверки"?new[]{"Полнота","Корректность","Применимость","Исходная оценка","Исправленная оценка","Исправленная корректность"}:Array.Empty<string>()){
-                int column=0;for(int i=1;i<=used.ColumnCount();i++)if(sheet.Cell(1,i).GetString()==title){column=i;break;}
-                if(column==0)continue;
-                for(int row=2;row<=used.RowCount();row++)PaintStatus(sheet.Cell(row,column));
+        book.Style.Font.FontName="Calibri";book.Style.Font.FontSize=11;book.Style.Font.FontColor=XLColor.FromHtml("#1F2428");
+        foreach(var sheet in book.Worksheets)Present(sheet);
+        void Present(IXLWorksheet sheet){
+            token.ThrowIfCancellationRequested();var used=sheet.RangeUsed();if(used==null)return;
+            int columns=used.ColumnCount(),rows=used.RowCount();var narrative=new bool[columns+1];
+            for(int column=1;column<=columns;column++){var shape=ColumnShape(sheet.Cell(1,column).GetString());sheet.Column(column).Width=shape.width;narrative[column]=shape.wrap;}
+            var header=sheet.Range(1,1,1,columns);
+            header.Style.Font.Bold=true;header.Style.Font.FontSize=10;header.Style.Font.FontColor=XLColor.FromHtml("#F4F5F6");header.Style.Fill.BackgroundColor=XLColor.FromHtml("#32363C");
+            header.Style.Alignment.WrapText=true;header.Style.Alignment.Vertical=XLAlignmentVerticalValues.Center;header.Style.Alignment.Horizontal=XLAlignmentHorizontalValues.Left;
+            sheet.Row(1).Height=34;sheet.SheetView.FreezeRows(1);if(sheet.Name!="Сведения")sheet.SheetView.FreezeColumns(1);
+            sheet.ShowGridLines=false;sheet.PageSetup.PageOrientation=XLPageOrientation.Landscape;sheet.PageSetup.PaperSize=XLPaperSize.A4Paper;sheet.PageSetup.SetRowsToRepeatAtTop(1,1);
+            used.SetAutoFilter();used.Style.Border.InsideBorder=XLBorderStyleValues.Hair;used.Style.Border.InsideBorderColor=XLColor.FromHtml("#E4E6EA");
+            var paper=XLColor.FromHtml("#F5F6F7");
+            for(int row=2;row<=rows;row++){
+                token.ThrowIfCancellationRequested();if(row%2==0)sheet.Range(row,1,row,columns).Style.Fill.BackgroundColor=paper;
+                sheet.Row(row).Height=20;sheet.Row(row).Style.Alignment.Vertical=XLAlignmentVerticalValues.Center;sheet.Row(row).Style.Alignment.WrapText=false;
+                var lines=1;
+                for(int column=1;column<=columns;column++)if(narrative[column]){var cell=sheet.Cell(row,column);cell.Style.Alignment.WrapText=true;cell.Style.Alignment.Vertical=XLAlignmentVerticalValues.Top;lines=Math.Max(lines,WrappedLines(cell.GetString(),sheet.Column(column).Width));}
+                if(lines>1)sheet.Row(row).Height=Math.Min(8+lines*15,96);
             }
+            foreach(var title in sheet.Name=="Звонки"?new[]{"Исход модели","Конфликт модели","Итоговый конфликт","Исход руководителя","Состояние"}:sheet.Name=="Проверки"?new[]{"Полнота","Корректность","Применимость","Исходная оценка","Исправленная оценка","Исправленная корректность"}:Array.Empty<string>()){
+                int column=0;for(int i=1;i<=columns;i++)if(sheet.Cell(1,i).GetString()==title){column=i;break;}
+                if(column==0)continue;
+                for(int row=2;row<=rows;row++)PaintStatus(sheet.Cell(row,column));
+            }
+        }
+        static (double width,bool wrap) ColumnShape(string title)=>title switch{
+            "ID звонка" or "SHA-256 регламента"=> (30,false),
+            "Краткое содержание" or "Цитата" or "Фрагмент регламента" or "Объяснение" or "Требование"=> (44,true),
+            "Причина исхода" or "Комментарий руководителя" or "Недостающие сведения" or "Правильное значение" or "Источник правильного значения" or "Ошибка" or "Значение"=> (38,true),
+            "Дата добавления" or "Дата анализа" or "Дата проверки" or "Дата звонка (если известна)"=> (22,false),
+            "Длительность" or "Версия регламента" or "Версия расшифровки" or "Смещение даты добавления" or "Начало, секунды" or "Конец, секунды"=> (16,false),
+            "Выполнено" or "Частично" or "Не выполнено" or "Исправлено оператором" or "Недостаточно данных" or "Требует проверки" or "Неприменимые" or "Оценено обязательных" or "Непроверяемые обязательные"=> (16,false),
+            "Неисправленные несоответствия"=> (18,false),
+            "Параметр"=> (28,false),
+            _=> (22,false)
+        };
+        static int WrappedLines(string text,double width){
+            if(string.IsNullOrEmpty(text))return 1;
+            var perLine=Math.Max(8,width*1.15);
+            var count=0;
+            foreach(var part in text.Replace("\r\n","\n").Split('\n'))count+=Math.Max(1,(int)Math.Ceiling(part.Length/perLine));
+            return count;
         }
         static void PaintStatus(IXLCell cell){
             var (fill,font)=cell.GetString() switch{
-                "выполнено полностью" or "соответствует справочнику" or "Клиент согласился" or "ready"=>("#DCFCE7","#166534"),
-                "выполнено частично" or "несоответствие исправлено" or "Клиент ушёл" or "interrupted" or "да"=>("#FEF3C7","#92400E"),
-                "не выполнено" or "обнаружено несоответствие" or "error" or "cancelled"=>("#FEE2E2","#991B1B"),
-                "недостаточно данных" or "Недостаточно данных" or "требует проверки" or "Требует проверки" or "не проверено" or "queued" or "transcribing" or "analyzing"=>("#E5E7EB","#374151"),
-                "не применимо" or "Не применимо"=>("#F3F4F6","#6B7280"),
+                "выполнено полностью" or "соответствует справочнику" or "Клиент согласился" or "ready"=>("#E6F0EA","#244237"),
+                "выполнено частично" or "несоответствие исправлено" or "Клиент ушёл" or "interrupted" or "да"=>("#F3EEE4","#5A4932"),
+                "не выполнено" or "обнаружено несоответствие" or "error" or "cancelled"=>("#F3E7E4","#6A3C38"),
+                "недостаточно данных" or "Недостаточно данных" or "требует проверки" or "Требует проверки" or "не проверено" or "queued" or "transcribing" or "analyzing"=>("#EEEFF1","#3E4651"),
+                "не применимо" or "Не применимо"=>("#F4F5F6","#5E656E"),
                 _=>("", "")
             };
             if(fill.Length==0)return;

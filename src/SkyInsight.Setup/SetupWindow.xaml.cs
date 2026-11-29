@@ -21,9 +21,13 @@ public partial class SetupWindow : Window {
     static readonly Color Accent = Color.FromRgb(0x67, 0xE8, 0xC3);
     static readonly Color Dim = Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF);
     readonly DispatcherTimer clock = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    readonly DispatcherTimer waves = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    readonly SolidColorBrush[] waveStrokes = new SolidColorBrush[9];
     readonly Rectangle[] levels = new Rectangle[BarCount];
     readonly bool motion = MotionAllowed();
     DateTime started;
+    DateTime waveStamp;
+    double waveTime;
     bool busy;
     bool launchWhenDone;
 
@@ -34,8 +38,14 @@ public partial class SetupWindow : Window {
         Agreement.Text = ReadAgreement();
         NextButton.IsEnabled = false;
         BuildLevels();
+        for (var band = 0; band < waveStrokes.Length; band++) {
+            var alpha = 0.14 * (0.45 + band * 0.055);
+            var stroke = new SolidColorBrush(Color.FromArgb((byte)Math.Round(alpha * 255), Accent.R, Accent.G, Accent.B));
+            stroke.Freeze();
+            waveStrokes[band] = stroke;
+        }
         clock.Tick += Tick;
-        Loaded += (_, _) => PlayIntro();
+        Loaded += (_, _) => { PlayIntro(); StartWaves(); };
         Closing += OnClosing;
     }
 
@@ -212,8 +222,47 @@ public partial class SetupWindow : Window {
         CancelButton.Visibility = Visibility.Collapsed;
     }
 
+    void StartWaves() {
+        WaveHost.SizeChanged += (_, _) => PaintWaves();
+        if (!motion) { PaintWaves(); return; }
+        waveStamp = DateTime.UtcNow;
+        waves.Tick += (_, _) => {
+            var now = DateTime.UtcNow;
+            var step = Math.Min((now - waveStamp).TotalSeconds, 0.05);
+            waveStamp = now;
+            waveTime += step * 0.2;
+            PaintWaves();
+        };
+        waves.Start();
+    }
+
+    void PaintWaves() {
+        var width = WaveHost.ActualWidth;
+        var height = WaveHost.ActualHeight;
+        if (width < 2 || height < 2) return;
+        WaveHost.Clip = new RectangleGeometry(new Rect(0, 0, width, height), 15, 15);
+        Waves.Width = width;
+        Waves.Height = height;
+        Waves.Children.Clear();
+        for (var band = 0; band < waveStrokes.Length; band++) {
+            var geometry = new StreamGeometry();
+            using (var context = geometry.Open()) {
+                var startedLine = false;
+                for (double x = 0; x <= width + 5; x += 5) {
+                    var y = height * 0.53 + band * 23 + Math.Sin(x / 240 + waveTime * 0.15 + band * 0.23) * 65 + Math.Cos(x / 410 - waveTime * 0.1) * 35;
+                    var point = new Point(x, y);
+                    if (!startedLine) { context.BeginFigure(point, false, false); startedLine = true; }
+                    else context.LineTo(point, true, false);
+                }
+            }
+            geometry.Freeze();
+            Waves.Children.Add(new System.Windows.Shapes.Path { Data = geometry, Stroke = waveStrokes[band], StrokeThickness = 0.8, IsHitTestVisible = false });
+        }
+    }
+
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e) {
         if (busy) e.Cancel = true;
+        else waves.Stop();
     }
 
     void LaunchApp() {

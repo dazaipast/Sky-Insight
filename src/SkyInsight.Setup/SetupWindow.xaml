@@ -24,7 +24,9 @@
    <Border.Effect>
     <DropShadowEffect BlurRadius="28" ShadowDepth="10" Direction="270" Opacity="0.42"/>
    </Border.Effect>
-   <DockPanel>
+   <Grid x:Name="WaveHost">
+    <Canvas x:Name="Waves" IsHitTestVisible="False"/>
+    <DockPanel>
     <Grid x:Name="Caption" DockPanel.Dock="Top" Height="42" Background="Transparent" MouseLeftButtonDown="Caption_Drag">
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
       <Ellipse Width="8" Height="8" Fill="#3DFFFFFF" Margin="0,0,6,0"/>
@@ -79,6 +81,7 @@
      </StackPanel>
     </Grid>
    </DockPanel>
+   </Grid>
   </Border>
  </Border>
 </Window>
