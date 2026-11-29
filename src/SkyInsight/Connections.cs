@@ -21,11 +21,22 @@ public sealed class Connections
     internal static int PollPauseMilliseconds=0;
     internal static Connection? OAuthSource;
     public static string CurrentSegments=>string.IsNullOrWhiteSpace(SegmentBox.Value)?"[]":SegmentBox.Value!;
+    public static string MarkedTranscript="";
+    public static string MarkedSegments="";
     private readonly CredentialStore vault;
     public Func<Connection,string,string,string,string?,string>? RememberCheck;
     public Connections(string? storagePath=null) => vault=new(storagePath??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyInsight", "connections.dat"));
     private readonly SemaphoreSlim mutex = new(1,1);
-    public List<Connection> Read() => vault.Read().Values.Select(v => JsonSerializer.Deserialize<Connection>(v.Key)!).ToList();
+    public List<Connection> Read(){
+        var result=new List<Connection>();
+        foreach(var item in vault.Read().Values){
+            Connection? connection;
+            try{connection=JsonSerializer.Deserialize<Connection>(item.Key);}catch(JsonException){continue;}
+            if(connection==null||string.IsNullOrWhiteSpace(connection.name)||(connection.kind!="audio"&&connection.kind!="dialog"))continue;
+            result.Add(connection);
+        }
+        return result;
+    }
     internal void Write(List<Connection> items) => vault.Write(items.ToDictionary(c => c.id, c => new Credential(JsonSerializer.Serialize(c), "")));
     public object List() => Read().Select(c => new { c.id,c.name,c.provider,c.kind,c.endpoint,c.model,c.folder,c.approved,c.enabled,c.verified,c.timeout, hasSecret = c.secret.Length > 0 }).ToArray();
     public async Task<object> Handle(string action, JsonElement data)
@@ -56,6 +67,7 @@ public sealed class Connections
                 if(string.IsNullOrWhiteSpace(value.name)||string.IsNullOrWhiteSpace(value.model))throw new InvalidOperationException("Укажите название и модель.");
                 if(value.provider=="yandex"&&value.kind=="dialog"&&string.IsNullOrWhiteSpace(value.folder))throw new InvalidOperationException("Укажите ID каталога Yandex Cloud.");
                 if(value.kind!="audio"&&value.kind!="dialog")throw new InvalidOperationException("Выберите назначение.");
+                if(value.provider=="gigaam"&&value.kind!="audio")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");
                 ValidateEndpoint(value);
                 old=items.Find(c=>c.id==value.id);
                 value=value with {id=old?.id??Guid.NewGuid().ToString(),secret=string.IsNullOrEmpty(value.secret)?old?.provider==value.provider?old.secret:"":value.secret,verified=false,timeout=Math.Clamp(value.timeout,15,600)};
@@ -99,9 +111,10 @@ public sealed class Connections
     {
         if(!Uri.TryCreate(c.endpoint,UriKind.Absolute,out var uri)||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))throw new InvalidOperationException("Укажите базовый адрес без параметров и паролей.");
         if(uri.Scheme!="https" && !(c.provider=="local"&&uri.IsLoopback&&uri.Scheme=="http"))throw new InvalidOperationException("Нужен HTTPS. HTTP разрешён только локальному серверу на этом компьютере.");
-        if(c.provider!="local"&&c.provider!="compatible"&&!uri.IsDefaultPort)throw new InvalidOperationException("Для облачного провайдера разрешён стандартный порт HTTPS.");
+        if(c.provider!="local"&&c.provider!="compatible"&&c.provider!="gigaam"&&!uri.IsDefaultPort)throw new InvalidOperationException("Для облачного провайдера разрешён стандартный порт HTTPS.");
         var hosts=new Dictionary<string,string[]>{{"openai",new[]{"api.openai.com"}},{"yandex",new[]{"ai.api.cloud.yandex.net","stt.api.cloud.yandex.net"}},{"anthropic",new[]{"api.anthropic.com"}},{"gemini",new[]{"generativelanguage.googleapis.com"}},{"mistral",new[]{"api.mistral.ai"}},{"deepseek",new[]{"api.deepseek.com"}},{"qwen",new[]{"dashscope-intl.aliyuncs.com","dashscope.aliyuncs.com"}},{"gigachat",new[]{"gigachat.devices.sberbank.ru","api.giga.chat"}},{"salute",new[]{"smartspeech.sber.ru"}},{"deepgram",new[]{"api.deepgram.com"}},{"assembly",new[]{"api.assemblyai.com"}},{"google",new[]{"speech.googleapis.com"}}};
-        if(c.provider=="local"||c.provider=="compatible"){if(!c.approved)throw new InvalidOperationException("Подтвердите разрешённый адрес сервера.");}
+        if(c.provider=="gigaam"){if(uri.IsLoopback)throw new InvalidOperationException("GigaAM API запускается на другом компьютере. Укажите его адрес, а не этот ПК.");if(!c.approved)throw new InvalidOperationException("Подтвердите адрес компьютера, где запущен GigaAM.");}
+        else if(c.provider=="local"||c.provider=="compatible"){if(!c.approved)throw new InvalidOperationException("Подтвердите разрешённый адрес сервера.");}
         else if(c.provider=="azure"){if(!uri.Host.EndsWith(".cognitiveservices.azure.com")&&!uri.Host.EndsWith(".api.cognitive.microsoft.com"))throw new InvalidOperationException("Укажите адрес ресурса Azure Speech.");}
         else if(!hosts.TryGetValue(c.provider,out var allowed)||!allowed.Contains(uri.Host))throw new InvalidOperationException("Адрес не соответствует выбранному провайдеру.");
     }
@@ -177,7 +190,7 @@ public sealed class Connections
     }
     public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]")
     {
-        RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);using var client=Client(c);
+        RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();MarkedTranscript="";MarkedSegments="";OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);if(c.provider=="gigaam")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");c=await ResolveOAuth(c);using var client=Client(c);
         if(transcript.Length+regulation.Length>200000)throw new InvalidOperationException("Вход превышает 200 000 символов. Автоматическое обрезание запрещено; разделите материал или выберите подходящий конвейер.");
         var prompt=JsonSerializer.Serialize(new{transcript,regulation});
         JsonDocument result;
@@ -189,13 +202,14 @@ public sealed class Connections
                 c.provider=="gemini"?string.Join("\n",result.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").EnumerateArray().Select(x=>x.GetProperty("text").GetString())):
                 result.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
             text=text.Trim();if(text.StartsWith("```")){var first=text.IndexOf((char)10);var last=text.LastIndexOf("```");if(first>=0&&last>first)text=text.Substring(first+1,last-first-1);}
-            return AnalysisContract.Validate(text,transcript,regulation,segments);
+            if(AnalysisContract.TryMarkSpeakers(text,transcript,segments,out var marked,out var markedSegments)){MarkedTranscript=marked;MarkedSegments=markedSegments;transcript=marked;segments=markedSegments;}
+            return AnalysisContract.Validate(text,transcript,regulation,segments,false);
         }
     }
     public static async Task<string> Transcribe(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null)
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);if(c.kind!="audio")throw new InvalidOperationException("Нужно подключение распознавания.");
-        if(c.provider is "local" or "compatible")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
+        if(c.provider is "local" or "compatible" or "gigaam")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
         var size=new FileInfo(file).Length;if(size>24*1024*1024)throw new InvalidOperationException("Для этого этапа поддерживаются файлы до 24 МБ.");
         using var client=Client(c);JsonDocument result;
         if(c.provider=="deepgram"){

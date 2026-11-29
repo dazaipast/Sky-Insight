@@ -11,7 +11,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string phase="full");
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed class JobStore
 {
@@ -110,13 +110,14 @@ public sealed class JobStore
             if(length>24*1024*1024)throw new InvalidOperationException("Файлы должны быть до 24 МБ.");
             if(!string.IsNullOrEmpty(root)&&new DriveInfo(root).AvailableFreeSpace<length+16*1024*1024)throw new InvalidOperationException("Недостаточно свободного места для копии записи в Audio/.");
         }
+        var lastId="";
         foreach(var file in picker.FileNames){
             var id=Guid.NewGuid().ToString();var target=Path.Combine(AudioDirectory,id+Path.GetExtension(file));
             File.Copy(file,target);
-            var job=new Job(id,Path.GetFileName(file),person,DateTimeOffset.Now.ToString("O"),Path.GetFileName(target),"queued","","","",audio with {secret=""},dialog with {secret=""},regulation,basis,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate);
-            Save(job);
+            var job=new Job(id,Path.GetFileName(file),person,DateTimeOffset.Now.ToString("O"),Path.GetFileName(target),"queued","","","",audio with {secret=""},dialog with {secret=""},regulation,basis,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,phase:"transcript");
+            Save(job);lastId=id;
         }
-        _=Run(connections);return new{message="Файлы сохранены и поставлены в очередь."};
+        _=Run(connections);return new{message="Запись сохранена. Расшифровка появится в этом окне.",jobId=lastId};
     }
     public void Retry(string id,Connections connections){
         var j=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
@@ -142,8 +143,10 @@ public sealed class JobStore
                         if(string.IsNullOrWhiteSpace(transcript))throw new InvalidOperationException("Речь не распознана.");
                         job=job with {transcript=transcript,segments=Connections.CurrentSegments,transfer="downloaded"};Save(job);
                     }
+                    if(job.phase=="transcript"){job=job with{state="needs-analysis",error=""};Save(job);continue;}
                     job=job with {state="analyzing"};Save(job);
                     var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments);
+                    if(Connections.MarkedTranscript.Length>0)job=job with{originalTranscript=job.originalTranscript.Length>0?job.originalTranscript:job.transcript,transcript=Connections.MarkedTranscript,segments=Connections.MarkedSegments.Length>0?Connections.MarkedSegments:job.segments};
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
                     Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
@@ -212,7 +215,7 @@ public sealed class JobStore
         var job=List().Find(j=>j.id==id)??throw new InvalidOperationException("Запись не найдена.");
         var dialog=connections.Read().Find(c=>c.id==dialogId&&c.kind=="dialog"&&c.enabled&&c.verified&&c.approved)??throw new InvalidOperationException("Выберите проверенное и разрешённое подключение анализа.");
         if(job.transcript.Length==0||job.state=="transcribing"||job.state=="analyzing"||job.state=="queued")throw new InvalidOperationException("Сначала завершите текущую обработку.");
-        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""}});_=Run(connections);
+        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},phase="full"});_=Run(connections);
     }
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};

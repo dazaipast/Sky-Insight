@@ -43,8 +43,8 @@ foreach(var provider in new[]{"openai","yandex","anthropic","gemini","mistral","
 }
 var file=Path.Combine(Path.GetTempPath(),"synthetic-"+Guid.NewGuid()+".ogg");File.WriteAllBytes(file,new byte[]{0,1,2});
 try{
- foreach(var provider in new[]{"openai","yandex","salute","google","deepgram","assembly","azure","local"}){
-  var endpoint=provider switch{"openai"=>"https://api.openai.com/v1","yandex"=>"https://stt.api.cloud.yandex.net/speech/v1","salute"=>"https://smartspeech.sber.ru/rest/v1","google"=>"https://speech.googleapis.com/v1","deepgram"=>"https://api.deepgram.com/v1","assembly"=>"https://api.assemblyai.com/v2","azure"=>"https://test.api.cognitive.microsoft.com",_=>"http://127.0.0.1:8080/v1"};
+ foreach(var provider in new[]{"openai","yandex","salute","google","deepgram","assembly","azure","local","gigaam"}){
+  var endpoint=provider switch{"openai"=>"https://api.openai.com/v1","yandex"=>"https://stt.api.cloud.yandex.net/speech/v1","salute"=>"https://smartspeech.sber.ru/rest/v1","google"=>"https://speech.googleapis.com/v1","deepgram"=>"https://api.deepgram.com/v1","assembly"=>"https://api.assemblyai.com/v2","azure"=>"https://test.api.cognitive.microsoft.com","gigaam"=>"https://approved.example:8443/v1",_=>"http://127.0.0.1:8080/v1"};
   var connection=new Connection("test","test",provider,"audio",endpoint,"general","","synthetic-key",true,true);
   Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
    var path=request.RequestUri!.AbsolutePath;
@@ -80,6 +80,8 @@ try{
  Console.WriteLine("Yandex async operation persistence callback and resume contract OK");
 }finally{File.Delete(file);}
 try{Connections.ValidateEndpoint(new Connection("","","openai","dialog","https://evil.example/v1","","","key",true,true));throw new Exception("Invalid origin accepted");}catch(InvalidOperationException){}
+try{Connections.ValidateEndpoint(new Connection("","","gigaam","audio","https://127.0.0.1:8443/v1","gigaam-v3-e2e-rnnt","","key",true,true));throw new Exception("GigaAM loopback accepted");}catch(InvalidOperationException){}
+Connections.ValidateEndpoint(new Connection("","","gigaam","audio","https://approved.example:8443/v1","gigaam-v3-e2e-rnnt","","key",true,true));
 
 var retryHandler=new RetryHandler();
 using(var http=new HttpClient(retryHandler)){

@@ -16,6 +16,7 @@
  ['google','Google Cloud Speech',['audio'],'https://speech.googleapis.com/v1','default','API-ключ','Синхронно: до одной минуты и 10 МБ; WAV/FLAC с корректными заголовками.'],
  ['azure','Microsoft Azure Speech',['audio'],'https://YOUR-REGION.api.cognitive.microsoft.com','default','Ключ ресурса','Fast transcription API. Укажите адрес вашего ресурса Speech.'],
  ['local','Локальный сервер',['audio','dialog'],'http://127.0.0.1:8080/v1','whisper-large-v3','Ключ, если нужен','Whisper, Parakeet — через сервер audio/transcriptions; Qwen и другие LLM — chat/completions. Само приложение модели не устанавливает.'],
+ ['gigaam','GigaAM API',['audio'],'https://192.168.0.136:8443/v1','gigaam-v3-e2e-rnnt','API-ключ','Распознавание на другом компьютере. Укажите HTTPS-адрес этого компьютера, модель gigaam-v3-e2e-rnnt и ключ. Отчёт выбирается отдельным подключением.'],
  ['compatible','Совместимый сервер',['audio','dialog'],'https://your-server.example/v1','model-id','API-ключ','Отдельно проверяются Chat Completions и multipart audio/transcriptions.']
  ];
  let pool=[],jobs=[],sequence=0,editing=null,detail=null,bucket='',filterBar=null;const durationPending=new Set();const selectedJobIds=new Set();
@@ -40,7 +41,7 @@
  dialog.innerHTML='<form id="connection-editor"><div class="connection-dialog-top"><h2 id="connection-title">Новое подключение</h2><button type="button" id="close-connection" aria-label="Закрыть">×</button></div><div class="connection-form-grid"><label>Провайдер<select name="provider"></select></label><label>Назначение<select name="kind"></select></label><label>Название<input name="name" required maxlength="120"></label><label>Модель<input name="model" list="model-suggestions" required placeholder="Точный идентификатор модели"></label><label class="wide">Адрес API<input name="endpoint" required type="url"></label><label><span id="folder-label">ID каталога / проекта</span><input name="folder" autocomplete="off"></label><label>Авторизация<select name="auth"><option value="bearer">API-ключ / access token</option><option value="oauth">Сбер Authorization key (OAuth)</option></select></label><label><span id="secret-label">Ключ</span><input name="secret" type="password" autocomplete="new-password" placeholder="Не изменять сохранённый ключ"></label><label>Тайм-аут, секунд<input name="timeout" type="number" min="15" max="600" value="120" required></label></div><p id="provider-help" class="note"></p><label class="connection-check"><input name="enabled" type="checkbox" checked>Подключение включено</label><label class="connection-check"><input name="approved" type="checkbox">Этот адрес и провайдер разрешены для выбранных данных</label><p class="note">Сохранение не отправляет записи. Проверка анализа использует синтетический диалог; проверка аудио отправляет выбранный учебный файл и может тарифицироваться.</p><p id="connection-error" role="alert"></p><div class="form-actions"><button type="button" id="cancel-connection">Отмена</button><button type="button" id="import-connection-key">Импорт ключа</button><button type="submit" class="solid">Сохранить</button></div></form>';
  document.body.append(dialog);
  const suggestions=document.createElement('datalist');suggestions.id='model-suggestions';dialog.append(suggestions);
- const modelSuggestions={yandex:['general','deferred-general','yandexgpt-5.1','aliceai-llm','aliceai-llm-flash','deepseek-v4.1-flash','qwen3.6-35b-a3b'],openai:['gpt-4o-mini-transcribe','gpt-4o-transcribe','gpt-4o-transcribe-diarize','whisper-1','gpt-6.2-sol'],anthropic:['claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5-5'],gemini:['gemini-4-neon','gemini-4-carbon'],gigachat:['GigaChat','GigaChat-Pro','GigaChat-Max'],mistral:['voxtral-mini-latest','mistral-small-latest','mistral-large-latest'],deepseek:['deepseek-chat','deepseek-reasoner'],qwen:['qwen-plus','qwen-max','qwen-turbo'],deepgram:['nova-3'],assembly:['universal-2','assemblyai-stt-3-7'],local:['whisper-large-v3','parakeet-tdt-0.6b-v3','Qwen3-8B']};
+ const modelSuggestions={yandex:['general','deferred-general','yandexgpt-5.1','aliceai-llm','aliceai-llm-flash','deepseek-v4.1-flash','qwen3.6-35b-a3b'],openai:['gpt-4o-mini-transcribe','gpt-4o-transcribe','gpt-4o-transcribe-diarize','whisper-1','gpt-6.2-sol'],anthropic:['claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5-5'],gemini:['gemini-4-neon','gemini-4-carbon'],gigachat:['GigaChat','GigaChat-Pro','GigaChat-Max'],mistral:['voxtral-mini-latest','mistral-small-latest','mistral-large-latest'],deepseek:['deepseek-chat','deepseek-reasoner'],qwen:['qwen-plus','qwen-max','qwen-turbo'],deepgram:['nova-3'],assembly:['universal-2','assemblyai-stt-3-7'],local:['whisper-large-v3','parakeet-tdt-0.6b-v3','Qwen3-8B'],gigaam:['gigaam-v3-e2e-rnnt']};
  const form=dialog.querySelector('form'),fields=form.elements;
  catalogue.forEach(p=>fields.provider.add(new Option(p[1],p[0])));
  function presets(reset){
@@ -69,6 +70,11 @@
    pool.filter(c=>c.kind===kind).forEach(c=>{const option=new Option(c.name+' · '+c.model,c.id);option.disabled=!c.enabled||!c.verified||!c.approved;select.add(option);});
    if([...select.options].some(o=>o.value===previous&&!o.disabled))select.value=previous;
    select.onchange=()=>localStorage.setItem('sky-active-'+kind,select.value);
+   const jobSelect=document.getElementById('job-'+kind);if(!jobSelect)continue;
+   const jobPrevious=jobSelect.value||select.value;
+   jobSelect.replaceChildren(new Option(kind==='audio'?'Модель расшифровки':'Модель отчёта',''));
+   pool.filter(c=>c.kind===kind&&c.enabled&&c.verified&&c.approved).forEach(c=>jobSelect.add(new Option(c.name+' · '+c.model,c.id)));
+   if([...jobSelect.options].some(o=>o.value===jobPrevious))jobSelect.value=jobPrevious;
   }
  }
  async function refresh(){
@@ -88,8 +94,8 @@
  // Separate persistent native processing from the educational browser demonstration.
  const importScreen=document.querySelector('[data-screen=import]');
  const realImport=node('div',undefined,'native-import');
- realImport.innerHTML='<h2>Обработка записей</h2><p class="note">Оригиналы, очередь и результаты сохраняются на этом компьютере. После выбора файлов начнётся отправка выбранным провайдерам.</p><form id="native-job-form"><label>Оператор<select name="person" required><option value="">Добавьте оператора в разделе «Данные»</option></select></label><label>Дата и время звонка, если известны<input name="callDate" type="datetime-local"></label><label>Основание и источник записей<input name="basis" required placeholder="Учебные записи / ссылка на утверждённое основание"></label><label>Версия мягкого регламента<select name="regulation" required><option value="">Импортируйте регламент в разделе «Данные»</option></select></label><p class="note" id="selected-connections-caption"></p><button class="solid native-start" type="submit">Начать обработку</button><button type="button" class="page-action" id="go-connections">Настроить подключения</button></form><p id="native-job-status" role="status"></p>';
- if(native){const badge=importScreen.querySelector('.pill');if(badge)badge.textContent='Локальная очередь';const hint=importScreen.querySelector(':scope>.note');if(hint)hint.textContent='Выберите проверенные подключения в настройках и загрузите учебные записи.';document.getElementById('import-draft').hidden=true;document.getElementById('import-progress').hidden=true;importScreen.append(realImport);}
+ realImport.innerHTML='<h2>Одна запись</h2><p class="note">Выберите, какая модель расшифрует звук и какая сделает отчёт. Текст и отчёт появятся ниже, в этом же окне.</p><form id="native-job-form"><div class="job-models"><label>Расшифровка<select id="job-audio" required></select></label><label>Отчёт<select id="job-dialog" required></select></label></div><label>Оператор<select name="person" required><option value="">Добавьте оператора в разделе «Данные»</option></select></label><label>Дата и время звонка, если известны<input name="callDate" type="datetime-local"></label><label>Основание и источник записей<input name="basis" required placeholder="Учебные записи / ссылка на утверждённое основание"></label><label>Версия мягкого регламента<select name="regulation" required><option value="">Импортируйте регламент в разделе «Данные»</option></select></label><button class="solid native-start" type="submit">Добавить запись</button><button type="button" class="page-action" id="go-connections">Настроить подключения</button></form><p id="native-job-status" role="status"></p><div id="import-work" class="import-work"></div>';
+ if(native){const badge=importScreen.querySelector('.pill');if(badge)badge.textContent='Одно окно';const hint=importScreen.querySelector(':scope>.note');if(hint)hint.textContent='Расшифровка и отчёт остаются на этой странице.';document.getElementById('import-draft').hidden=true;document.getElementById('import-progress').hidden=true;importScreen.append(realImport);}
  const jobForm=realImport.querySelector('form');
  let directoryData={centers:[],operators:[]};
  async function loadDirectory(){
@@ -180,9 +186,10 @@
  }
 
  document.getElementById('go-connections')?.addEventListener('click',()=>show('settings'));
- jobForm.onsubmit=async e=>{e.preventDefault();const b=jobForm.querySelector('[type=submit]');const status=document.getElementById('native-job-status');b.disabled=true;try{const result=await request('jobs.submit',{audio:document.getElementById('active-audio').value,dialog:document.getElementById('active-dialog').value,operatorId:jobForm.elements.person.value,basis:jobForm.elements.basis.value,callDate:jobForm.elements.callDate.value,regulationId:jobForm.elements.regulation.value});status.textContent=result.cancelled?'Выбор файлов отменён.':result.message;await loadJobs();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
+ let importFocusId='';
+ jobForm.onsubmit=async e=>{e.preventDefault();const b=jobForm.querySelector('[type=submit]');const status=document.getElementById('native-job-status');b.disabled=true;try{const result=await request('jobs.submit',{audio:document.getElementById('job-audio').value,dialog:document.getElementById('job-dialog').value,operatorId:jobForm.elements.person.value,basis:jobForm.elements.basis.value,callDate:jobForm.elements.callDate.value,regulationId:jobForm.elements.regulation.value});status.textContent=result.cancelled?'Выбор файла отменён.':result.message;if(result.jobId)importFocusId=result.jobId;await loadJobs();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
  const detailPanel=node('article',undefined,'native-call-detail');detailPanel.hidden=true;document.querySelector('[data-screen=calls]').append(detailPanel);
- const stateNames={queued:'В очереди',transcribing:'Распознавание',analyzing:'Анализ',ready:'Готово к проверке',error:'Ошибка',interrupted:'Прервано',cancelled:'Отменено','needs-analysis':'Нужен повторный анализ'};
+ const stateNames={queued:'В очереди',transcribing:'Распознавание',analyzing:'Отчёт',ready:'Готово к проверке',error:'Ошибка',interrupted:'Прервано',cancelled:'Отменено','needs-analysis':'Расшифровано'};
 
  function markSpeakers(job){
   const original=job.originalTranscript||job.transcript,lines=original.replaceAll(String.fromCharCode(13),'').split(String.fromCharCode(10));
@@ -209,7 +216,7 @@
   modal.addEventListener('close',()=>{previewAudio.pause();previewAudio.removeAttribute('src');previewAudio.load();modal.remove();});document.body.append(modal);render();modal.showModal();
  }
  function readJson(text){try{const value=JSON.parse(text||'{}');return value&&typeof value==='object'?value:{};}catch{return {};}}
- function effectiveConflict(job){const review=readJson(job.review);if(Object.prototype.hasOwnProperty.call(review,'conflict'))return review.conflict===true;return readJson(job.analysis).conflict===true;}
+ function effectiveConflict(job){const review=readJson(job.review);if(Object.prototype.hasOwnProperty.call(review,'conflict'))return review.conflict===true;const analysis=readJson(job.analysis);if(analysis.conflict===true)return true;return Array.isArray(analysis.flags)&&analysis.flags.some(flag=>flag&&(flag.conflict===true||flag.name==='Уход к конкуренту'));}
  function modelAssessment(result){const conflict=result.conflict===true?'конфликт':'без конфликта';if(result.outcome==='Клиент ушёл')return 'Оценка модели: ушёл, '+conflict;return 'Оценка модели: '+(result.outcome||'Недостаточно данных')+', '+conflict;}
  function jobDay(job){const date=new Date(job.callDate||job.created);return Number.isNaN(date.getTime())?'':date.toLocaleDateString('en-CA');}
  function jobTopic(job){const topic=readJson(job.analysis).topic;return typeof topic==='string'?topic:'';}
@@ -233,6 +240,8 @@
     else host.append(node('p',quote,'note'));
    }};
    right.append(node('h3',result.outcome),node('p',modelAssessment(result),'model-assessment'),node('p',result.summary||result.reason||''));
+   if(result.clientStatus){const status=node('p','Статус клиента: '+result.clientStatus,result.clientStatus==='Ушёл к конкуренту'?'client-status-conflict':'note');right.append(status);}
+   if(Array.isArray(result.flags)&&result.flags.length){const box=node('div',undefined,'flag-list');result.flags.forEach(flag=>{if(!flag||!flag.name)return;box.append(node('p',flag.name,flag.conflict?'flag-chip conflict':'flag-chip'));if(flag.quote)box.append(node('p',flag.quote,'note'));});right.append(box);}
    addEvidence(right,result.outcomeEvidence);
    if(effectiveConflict(job)){right.append(node('strong','Уход к конкуренту'));addEvidence(right,result.conflictEvidence);}
    if(result.coverage&&result.coverage.assessed===0)right.append(node('p','Оценка не сформирована: нет оценённых обязательных пунктов.','analysis-warning'));
@@ -350,22 +359,44 @@
   const empty=document.querySelector('.call-journal>.empty-description');
   if(empty){const rows=[...document.querySelectorAll('.call-table tbody tr')];empty.hidden=rows.length===0||rows.some(row=>!row.hidden);}
  }
+ function renderImportWork(){
+  const host=document.getElementById('import-work');if(!host)return;
+  const job=jobs.find(item=>item.id===importFocusId);
+  host.replaceChildren();
+  if(!job){host.append(node('p','Здесь появится расшифровка выбранной записи, затем отчёт.','note'));return;}
+  host.append(node('h2',job.title),node('p',(stateNames[job.state]||job.state)+(job.error?' · '+job.error:''),'note'));
+  const cols=node('div',undefined,'cols'),left=node('section'),right=node('section');
+  left.append(node('h3','Расшифровка'),node('pre',job.transcript||(job.state==='queued'||job.state==='transcribing'?'Идёт распознавание. Текст появится здесь.':'Текст ещё не готов.'),'transcript-text'));
+  right.append(node('h3','Отчёт'));
+  if(job.analysis){let result={};try{result=JSON.parse(job.analysis);}catch{}
+   if(result.clientStatus)right.append(node('p','Статус клиента: '+result.clientStatus,result.clientStatus==='Ушёл к конкуренту'?'client-status-conflict':'note'));
+   if(result.outcome)right.append(node('p',result.outcome));
+   if(result.summary)right.append(node('p',result.summary));
+   if(Array.isArray(result.flags))result.flags.forEach(flag=>{if(!flag||!flag.name)return;right.append(node('p',flag.name,flag.conflict?'flag-chip conflict':'flag-chip'));if(flag.quote)right.append(node('p',flag.quote,'note'));});
+  }else right.append(node('p',job.state==='analyzing'?'Отчёт собирается.':job.error||'Отчёт появится после кнопки ниже.',job.error?'client-status-conflict':'note'));
+  cols.append(left,right);host.append(cols);
+  if(job.transcript&&!['queued','transcribing','analyzing'].includes(job.state))host.append(button('Отчёт',async()=>{try{await work('jobs.reanalyze',{jobId:job.id,dialogId:document.getElementById('job-dialog').value});await loadJobs();}catch{}},'solid'));
+ }
  async function loadJobs(){
   if(!native)return;jobs=await request('jobs.list');fillFilterOptions();syncStatistics();
   const tbody=document.querySelector('.call-table tbody');tbody.replaceChildren();
-  for(const job of jobs){
-   const tr=document.createElement('tr');let outcome='Не определён';if(job.analysis){try{outcome=JSON.parse(job.analysis).outcome;}catch{}}
-   for(const value of [job.person,job.title,job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—',new Date(job.created).toLocaleString('ru-RU'),stateNames[job.state]||job.state,outcome])tr.append(node('td',value));
+  const reported=jobs.filter(job=>job.state==='ready'&&job.analysis);
+  for(const job of reported){
+   const tr=document.createElement('tr');let outcome='Не определён';let clientStatus='';if(job.analysis){try{const parsed=JSON.parse(job.analysis);outcome=parsed.outcome||outcome;clientStatus=parsed.clientStatus||'';}catch{}}
+   const status=clientStatus||outcome;
+   for(const value of [job.person,job.title,job.duration?Math.floor(job.duration/60)+':'+String(Math.floor(job.duration%60)).padStart(2,'0'):'—',new Date(job.created).toLocaleString('ru-RU'),stateNames[job.state]||job.state])tr.append(node('td',value));
+   const statusCell=node('td',status);if(status==='Ушёл к конкуренту'||effectiveConflict(job))statusCell.className='client-status-conflict';tr.append(statusCell);
    tr.append(node('td',effectiveConflict(job)?'Уход к конкуренту':'—'));
    if(job.file&&!job.duration&&!durationPending.has(job.id)){durationPending.add(job.id);const metadata=new Audio();metadata.preload='metadata';metadata.onloadedmetadata=()=>{if(Number.isFinite(metadata.duration))request('jobs.duration',{jobId:job.id,duration:metadata.duration}).catch(()=>{});metadata.removeAttribute('src');metadata.load();};metadata.src='https://audio.skyinsight.example/'+encodeURIComponent(job.file);}
    const td=document.createElement('td');const selection=document.createElement('input');selection.type='checkbox';selection.checked=selectedJobIds.has(job.id);selection.setAttribute('aria-label','Выбрать звонок '+job.title);selection.onchange=()=>selection.checked?selectedJobIds.add(job.id):selectedJobIds.delete(job.id);td.append(selection,button('Подробнее',()=>openJob(job,{record:true})));tr.append(td);tr.dataset.jobId=job.id;tr.dataset.search=(job.person+' '+job.title+' '+jobTopic(job)).toLowerCase();tbody.append(tr);
   }
   document.querySelectorAll('.call-journal>.empty-description').forEach(p=>p.hidden=true);
-  const caption=document.querySelector('.call-journal>.note');if(caption)caption.textContent=jobs.length?'Записей: '+jobs.length+' · локальная история':'Записей пока нет. Откройте импорт, выберите подключения и загрузите первый звонок.';
+  const caption=document.querySelector('.call-journal>.note');if(caption)caption.textContent=reported.length?'Отчётов: '+reported.length+' · только готовый разбор':'Готовых отчётов пока нет. Расшифровка без отчёта остаётся в окне записи.';
   applyNativeFilters();
-  const counts={ready:jobs.filter(j=>j.state==='ready').length,listen:jobs.filter(j=>['queued','transcribing','analyzing'].includes(j.state)).length,errors:jobs.filter(j=>['error','cancelled','interrupted'].includes(j.state)).length,conflict:jobs.filter(effectiveConflict).length};
+  const counts={ready:reported.length,listen:0,errors:0,conflict:reported.filter(effectiveConflict).length};
   document.querySelectorAll('[data-bucket-btn]').forEach(b=>{const count=b.querySelector('.count');if(count)count.textContent=counts[b.dataset.bucketBtn]||0;});
   if(detail){const current=jobs.find(j=>j.id===detail.id);if(current)openJob(current);}
+  renderImportWork();
  }
  if(native){
   document.getElementById('upload').onclick=()=>show('import');
@@ -383,7 +414,7 @@
   document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);
   document.getElementById('stats-from').value=new Date().toLocaleDateString('en-CA');document.getElementById('stats-to').value=new Date().toLocaleDateString('en-CA');
   const oldRenderStats=renderStats;renderStats=function(){oldRenderStats();const caption=document.getElementById('stats-caption');caption.textContent=caption.textContent.replace('демонстрационные данные','локальная история');document.querySelectorAll('#stats-metrics small').forEach(el=>el.textContent=el.textContent.replace('в обработке','не завершено'));};
-  const importSide=document.querySelector('[data-side=import]');if(importSide){importSide.replaceChildren(node('h2','Новая обработка'),node('p','1. Настройте и проверьте подключения.','note'),node('p','2. Укажите оператора и регламент.','note'),node('p','3. Выберите файлы для отправки.','note'));}
+  const importSide=document.querySelector('[data-side=import]');if(importSide){importSide.replaceChildren(node('h2','Новая запись'),node('p','1. Выберите модель расшифровки и модель отчёта.','note'),node('p','2. Добавьте запись. Текст появится внизу.','note'),node('p','3. Нажмите «Отчёт» в том же окне.','note'));}
   async function loadBackups(){const backups=await request('jobs.backups');const list=document.querySelector('[data-screen=history] .structured-list');list.replaceChildren();if(!backups.length){list.append(node('p','Резервных копий базы пока нет. Создайте первую копию перед изменением данных.','empty-description'));return;}backups.forEach(item=>{const row=node('article',undefined,'structured-row');row.append(node('h2',item.name),node('p',new Date(item.created).toLocaleString('ru-RU')+' · '+Math.ceil(item.bytes/1024)+' КБ','note'));list.append(row);});}
   const originalShow=show;
   show=function(id){detail=null;detailPanel.hidden=true;originalShow(id);if(id==='calls'){document.querySelectorAll('[data-call]').forEach(a=>a.hidden=true);loadJobs().catch(e=>notify(e.message,true));}if(id==='history')loadBackups().catch(e=>notify(e.message,true));if(id==='storage')loadActivity().catch(e=>notify(e.message,true));if(id==='import'){document.getElementById('import-draft').hidden=true;document.getElementById('import-progress').hidden=true;}};
