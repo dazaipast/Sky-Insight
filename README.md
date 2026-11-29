@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dazaipast/Sky-Insight/releases/download/v0.2.8/SkyInsight-0.2.8-Setup.exe"><strong>Скачать для Windows</strong></a><br>
+  <a href="https://github.com/dazaipast/Sky-Insight/releases/download/v0.2.8/SkyInsight-0.2.8-Setup.exe"><img src="design/modern/assets/readme-download.png" alt="Скачать для Windows" width="260"></a><br>
   <sub>Установщик 0.2.8 · компьютер сотрудника · без прав администратора</sub>
 </p>
 
@@ -30,15 +30,9 @@
 
 ## Как проходит звонок
 
-```mermaid
-flowchart LR
-    A["Аудиозапись"] --> B["Очередь"]
-    B --> C["Текст"]
-    C --> D["Сверка с регламентом"]
-    D --> E["Карточка"]
-    E --> F["Решение"]
-    F --> G["Отчёт"]
-```
+<p align="center">
+  <img src="design/modern/assets/readme-steps.png" alt="Аудиозапись, очередь, текст, сверка с регламентом, карточка, решение, отчёт" width="880">
+</p>
 
 1. В программу кладут файл записи, указывают оператора и регламент.
 2. Запись ждёт очереди на этом компьютере. Текст и разбор уходят только в тот сервис, который организация сама включила.
