@@ -3,12 +3,12 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Sky Insight" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
  ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
- UseLayoutRounding="True" FontFamily="Segoe UI" TextOptions.TextFormattingMode="Display">
+ UseLayoutRounding="True" FontFamily="Segoe UI Variable Text, Segoe UI" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
   <Style TargetType="Button">
-   <Setter Property="MinHeight" Value="38"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="13"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="MinHeight" Value="30"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="12"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12,8">
+    <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,5">
      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
     </Border>
     <ControlTemplate.Triggers>
@@ -20,21 +20,30 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
- <Border Padding="10" Background="Transparent">
-  <Border x:Name="Card" Width="304" Padding="20" Background="#27282B" CornerRadius="16" BorderBrush="#44474C" BorderThickness="1">
+ <Border Padding="6" Background="Transparent">
+  <Border x:Name="Card" Width="232" Padding="12" Background="#27282B" CornerRadius="14" BorderBrush="#24FFFFFF" BorderThickness="1">
    <StackPanel>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <Border Width="36" Height="36" CornerRadius="10" Background="#313539" Margin="0,0,12,0"><Image x:Name="Mark" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality"/></Border>
-     <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Sky Insight" Foreground="#FFFFFF" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="Работает в фоне" Foreground="#AAB1BB" FontSize="11" Margin="0,2,0,0"/></StackPanel>
+     <Viewbox Width="18" Height="20" Margin="0,0,8,0">
+      <Canvas Width="100" Height="114">
+       <Rectangle Canvas.Left="2" Canvas.Top="57" Width="13" Height="41" RadiusX="6.5" RadiusY="6.5" Fill="#67E8C3"/>
+       <Rectangle Canvas.Left="27" Canvas.Top="39" Width="13" Height="72" RadiusX="6.5" RadiusY="6.5" Fill="#67E8C3"/>
+       <Rectangle Canvas.Left="52" Canvas.Top="52" Width="13" Height="46" RadiusX="6.5" RadiusY="6.5" Fill="#67E8C3"/>
+       <Rectangle Canvas.Left="75.5" Canvas.Top="33" Width="13" Height="71.5" RadiusX="6.5" RadiusY="6.5" Fill="#67E8C3"/>
+       <Ellipse Canvas.Left="75" Canvas.Top="6" Width="14" Height="14" Stroke="#67E8C3" StrokeThickness="4.5" Fill="Transparent"/>
+      </Canvas>
+     </Viewbox>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Sky Insight" Foreground="#FFFFFF" FontSize="13" FontWeight="SemiBold"/><TextBlock Text="Работает в фоне" Foreground="#A6FFFFFF" FontSize="11" Margin="0,1,0,0"/></StackPanel>
     </Grid>
-    <TextBlock x:Name="Explain" Margin="0,14,0,0" Foreground="#AAB1BB" FontSize="12" LineHeight="18" TextWrapping="Wrap" Text="Обработка продолжится после сворачивания окна."/>
-    <Border Margin="0,16,0,16" Padding="12" Background="#313337" CornerRadius="10">
-     <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Fill="#67E8C3" Margin="0,0,9,0"/><TextBlock x:Name="Status" Foreground="#E9EDF2" FontSize="12" TextWrapping="Wrap" MaxWidth="218"/></StackPanel>
+    <TextBlock x:Name="Explain" Margin="0,8,0,0" Foreground="#A6FFFFFF" FontSize="11" LineHeight="15" TextWrapping="Wrap" Text="Обработка продолжится после сворачивания окна."/>
+    <Border Margin="0,8,0,10" Padding="8,6" Background="#343538" CornerRadius="8">
+     <StackPanel Orientation="Horizontal"><Ellipse Width="5" Height="5" Fill="#67E8C3" Margin="0,0,7,0"/><TextBlock x:Name="Status" Foreground="#E9EDF2" FontSize="11" TextWrapping="Wrap" MaxWidth="168"/></StackPanel>
     </Border>
-    <Button x:Name="OpenButton" Foreground="#202124" Background="#67E8C3" BorderBrush="#67E8C3" FontWeight="SemiBold">
-     <StackPanel Orientation="Horizontal"><TextBlock Text="Открыть приложение" VerticalAlignment="Center"/></StackPanel>
-    </Button>
-    <Button x:Name="ExitButton" Margin="0,8,0,0" Foreground="#C1C8D2" Background="Transparent" BorderBrush="#44474C" Content="Выход из программы"/>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button x:Name="OpenButton" Foreground="#27282B" Background="#67E8C3" BorderBrush="#67E8C3" FontWeight="SemiBold" Content="Открыть"/>
+     <Button x:Name="ExitButton" Grid.Column="2" Foreground="#C1C8D2" Background="Transparent" BorderBrush="#24FFFFFF" Content="Выход"/>
+    </Grid>
    </StackPanel>
   </Border>
  </Border>
