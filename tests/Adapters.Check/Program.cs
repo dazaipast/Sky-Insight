@@ -20,10 +20,10 @@ foreach(var provider in new[]{"openai","yandex","anthropic","gemini","mistral","
   using var requestBody=JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
   var payload=requestBody.RootElement;string input;
   if(provider=="anthropic"){
-   if(payload.GetProperty("system").GetString()!=AnalysisContract.Instruction)throw new Exception("Missing system instructions");
+   if(payload.GetProperty("system").GetString()!=AnalysisContract.Instruction+"\n"+CallClassification.Rules)throw new Exception("Missing system instructions");
    input=payload.GetProperty("messages")[0].GetProperty("content").GetString()!;
   }else if(provider=="gemini"){
-   if(payload.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!=AnalysisContract.Instruction)throw new Exception("Missing system instructions");
+   if(payload.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!=AnalysisContract.Instruction+"\n"+CallClassification.Rules)throw new Exception("Missing system instructions");
    input=payload.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
   }else{
    if(payload.GetProperty("messages")[0].GetProperty("role").GetString()!="system")throw new Exception("System rules merged with untrusted input");
@@ -53,10 +53,40 @@ Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
 var strictResult=await Connections.Analyze(new Connection("id-test","ID test","compatible","dialog","https://approved.example/v1","test-model","","synthetic-key",true,true,idAnalysis:true),"Оператор: test","test requirement");
 if(strictCalls!=1||!strictResult.Contains("wireVersion"))throw new Exception("Strict analysis missing or retried");
 Console.WriteLine("Strict ID wire: schema requested, IDs preserved, result adapted without paid retry OK");
+var confirmedCalls=0;
+Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
+ confirmedCalls++;using var body=JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+ if(body.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString()!="sky_insight_analysis")throw new Exception("Confirmed roles were reassigned automatically");
+ using var payload=JsonDocument.Parse(body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+ var rows=payload.RootElement.GetProperty("utterances");
+ if(rows[0].GetProperty("role").GetString()!="operator"||!rows[0].GetProperty("roleConfirmed").GetBoolean()||rows[0].GetProperty("roleSource").GetString()!="user-confirmed")throw new Exception("Confirmed operator missing from API request");
+ if(rows[1].GetProperty("role").GetString()!="customer"||!rows[1].GetProperty("roleConfirmed").GetBoolean())throw new Exception("Confirmed customer missing from API request");
+ if(rows[2].GetProperty("role").GetString()!="unknown"||rows[2].GetProperty("roleConfirmed").GetBoolean())throw new Exception("Unknown role promoted to confirmed");
+ return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=strictReply}}}});
+}));
+var confirmedTranscript="Оператор: test\nКлиент: test\nУчастник ?: test";
+var confirmedSegments="""[{"speaker":"1","role":"оператор"},{"speaker":"2","role":"клиент"},{"speaker":"2","role":"не определён"}]""";
+var confirmedReview="""{"roles":{"0":"оператор","1":"клиент","2":"не определён"},"reviewer":"synthetic","reason":"Accepted by user"}""";
+await Connections.Analyze(new Connection("confirmed-test","Confirmed","compatible","dialog","https://approved.example/v1","test-model","","synthetic-key",true,true,idAnalysis:true,textRoles:true),confirmedTranscript,"test requirement",segments:confirmedSegments,roleReview:confirmedReview);
+if(confirmedCalls!=1)throw new Exception("Confirmed analysis sent extra requests");
+Console.WriteLine("Confirmed roles: operator/customer explicit in API, unknown stays unknown, no reassignment OK");
+foreach(var untrusted in new[]{
+ AnalysisContract.Utterances(confirmedTranscript,confirmedSegments),
+ AnalysisContract.Utterances(confirmedTranscript,"[]",confirmedReview),
+ AnalysisContract.Utterances(confirmedTranscript.Replace("Оператор:","Участник 1:"),confirmedSegments,confirmedReview),
+ AnalysisContract.Utterances(confirmedTranscript,confirmedSegments.Replace("оператор","клиент"),confirmedReview)}){
+ var rows=JsonSerializer.SerializeToElement(untrusted);
+ if(rows[0].GetProperty("roleConfirmed").GetBoolean())throw new Exception("Unreviewed or mismatched role became confirmed");
+}
 var roleSource="Оператор: test";string cachedRoles="";var roleCalls=0;
 Connections.TestClientFactory=_=>new HttpClient(new FixtureHandler(request=>{
  roleCalls++;using var body=JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
  var name=body.RootElement.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString();
+ if(name=="sky_insight_analysis"){
+  using var payload=JsonDocument.Parse(body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+  var part=payload.RootElement.GetProperty("utterances")[0];
+  if(part.GetProperty("role").GetString()!="operator"||part.GetProperty("roleSource").GetString()!="automatic-text"||part.GetProperty("roleConfirmed").GetBoolean())throw new Exception("Automatic role not passed to analysis API with provenance");
+ }
  var reply=name=="text_role_markup"?JsonSerializer.Serialize(new{parts=new[]{new{lineId="line-1",start=0,end=roleSource.Length,role="operator",reason="Synthetic"}}}):strictReply.Replace("line-1","line-1-part-1");
  return JsonSerializer.Serialize(new{choices=new[]{new{message=new{content=reply}}}});
 }));

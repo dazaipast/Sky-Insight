@@ -50,6 +50,21 @@ public sealed class RetentionStore
         }}
         return new(now.ToString("O"),backups,audit);
     }
+    public void DeleteCall(string id){
+        var job=new JobStore().Get(id);if(job.state is "queued" or "transcribing" or "analyzing")throw new InvalidOperationException("Сначала остановите обработку записи.");
+        using var db=Open();using var transaction=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=transaction;
+        cmd.CommandText="CREATE TABLE IF NOT EXISTS retention_files(file TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS retention_deleted(id TEXT PRIMARY KEY,created TEXT NOT NULL); CREATE TABLE IF NOT EXISTS activity_log(id INTEGER PRIMARY KEY,created TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,jobId TEXT,detail TEXT)";cmd.ExecuteNonQuery();
+        RememberDeleted(new[]{new RetentionCandidate(job.id,job.title,job.created,job.state)});
+        if(!string.IsNullOrWhiteSpace(job.file)){
+            if(job.file!=Path.GetFileName(job.file)||job.file.Contains('/')||job.file.Contains('\\'))throw new InvalidOperationException("Недопустимый путь аудио.");
+            foreach(var file in new[]{job.file,Path.GetFileNameWithoutExtension(job.file)+".prepared.wav",Path.GetFileNameWithoutExtension(job.file)+".prepared.ogg"}){cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$file",file);cmd.CommandText="INSERT OR IGNORE INTO retention_files(file) VALUES($file)";cmd.ExecuteNonQuery();}
+        }
+        foreach(var table in new[]{"versions","transcript_versions","job_list","job_list_dirty"}){
+            cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$table",table);cmd.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name=$table";if(Convert.ToInt32(cmd.ExecuteScalar())==0)continue;
+            cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$id",id);cmd.CommandText="DELETE FROM "+table+" WHERE "+(table.StartsWith("job_list")?"id":"jobId")+"=$id";cmd.ExecuteNonQuery();
+        }
+        cmd.Parameters.Clear();cmd.Parameters.AddWithValue("$id",id);cmd.Parameters.AddWithValue("$created",DateTimeOffset.Now.ToString("O"));cmd.Parameters.AddWithValue("$actor",Environment.UserName);cmd.CommandText="DELETE FROM jobs WHERE id=$id; INSERT OR REPLACE INTO retention_deleted(id,created) VALUES($id,$created); INSERT INTO activity_log(created,actor,action,jobId) VALUES($created,$actor,'Удаление проверки',$id)";cmd.ExecuteNonQuery();transaction.Commit();CleanFiles();
+    }
     public int Delete(RetentionPreview confirmed){
         if(confirmed.storage==null)throw new InvalidOperationException("Повторите предварительный просмотр хранения.");
         using var db=Open();using var transaction=db.BeginTransaction();

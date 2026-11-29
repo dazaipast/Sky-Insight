@@ -13,6 +13,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="ClosedXML" Version="0.105.1"/>
+    <Content Include="../../.tools/ffmpeg/unpacked/*/bin/ffmpeg.exe;../../.tools/ffmpeg/unpacked/*/bin/*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Resource Include="Assets/SkyInsight.ico" />
     <Content Include="../../design/modern/assets/*" Link="Web/assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />

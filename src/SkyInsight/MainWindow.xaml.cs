@@ -194,6 +194,7 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
                 Reply(id,new{message="Правка записана отдельно от оценки модели."});return;
             }
             if(action=="jobs.opened"){jobs.RecordOpen(root.GetProperty("jobId").GetString());Reply(id,new{ok=true});return;}
+            if(action=="jobs.delete"){if(!root.TryGetProperty("confirmedTwice",out var twice)||twice.ValueKind!=JsonValueKind.True)throw new InvalidOperationException("Требуется двойное подтверждение удаления.");new RetentionStore().DeleteCall(root.GetProperty("jobId").GetString()!);Reply(id,new{message="Проверка удалена."});return;}
             if(action=="jobs.activity"){Reply(id,jobs.Activity());return;}
             if(action=="jobs.correctCheck"){jobs.CorrectCheck(root.GetProperty("jobId").GetString()!,root.GetProperty("checkId").GetString()!,root.GetProperty("completeness").GetString()!,root.GetProperty("correctness").GetString()!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Ручная оценка требования сохранена."});return;}
             if(action=="jobs.markTranscript"){jobs.MarkTranscript(root.GetProperty("jobId").GetString()!,JsonSerializer.Deserialize<Dictionary<int,string>>(root.GetProperty("roles").GetRawText())!,root.GetProperty("reason").GetString()!);Reply(id,new{message="Новая версия разметки сохранена. Запустите повторный анализ."});return;}

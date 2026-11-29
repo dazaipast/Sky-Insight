@@ -6,3 +6,5 @@ tools/
 installer/prerequisites/
 *.user
 *.suo
+__pycache__/
+*.pyc

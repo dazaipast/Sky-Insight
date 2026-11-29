@@ -1055,7 +1055,8 @@ setTimeout(()=>document.getElementById('startup')?.remove(),5200);
 
   const statsNames = {};
   const statsRecords = [];
-  let statsPerson="all";
+  const statsPeople=new Set();
+  function toggleStatsPerson(id){if(id==='all')statsPeople.clear();else if(statsPeople.has(id))statsPeople.delete(id);else statsPeople.add(id);renderStats();}
   const from=document.getElementById("stats-from"), to=document.getElementById("stats-to");
   const end=new Date();const start=new Date(end.getFullYear(),end.getMonth(),1);const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
   from.value=iso(start); to.value=iso(end);
@@ -1076,24 +1077,24 @@ setTimeout(()=>document.getElementById('startup')?.remove(),5200);
     document.getElementById("period-error").hidden=valid;
     const period=valid?statsRecords.filter(r=>r.date>=from.value&&r.date<=to.value):[];
     document.querySelectorAll("[data-person-count]").forEach(el=>el.textContent=period.filter(r=>el.dataset.personCount==="all"||r.id===el.dataset.personCount).length);
-    document.querySelectorAll("[data-person]").forEach(el=>el.setAttribute("aria-current",String(el.dataset.person===statsPerson)));
-    const selected=period.filter(r=>statsPerson==="all"||r.id===statsPerson);
+    document.querySelectorAll("[data-person]").forEach(el=>el.setAttribute("aria-current",String(el.dataset.person==='all'?statsPeople.size===0:statsPeople.has(el.dataset.person))));
+    const selected=period.filter(r=>statsPeople.size===0||statsPeople.has(r.id));
     const ready=selected.filter(r=>!r.pending), n=ready.length;
     const sum=key=>ready.reduce((a,r)=>a+(r[key]||0),0);
     const fmt=date=>date.split("-").reverse().join(".");
-    document.getElementById("stats-title").textContent=statsPerson==="all"?"Общая сводка":statsNames[statsPerson];
-    document.getElementById("stats-caption").textContent=valid?fmt(from.value)+" — "+fmt(to.value)+" · "+(statsPerson==="all"?"Все участники":"Статистика участника")+" · локальная история":"Выберите корректный период";
+    document.getElementById("stats-title").textContent=statsPeople.size===0?"Общая аналитика":statsPeople.size===1?statsNames[[...statsPeople][0]]:"Выбрано операторов: "+statsPeople.size;
+    document.getElementById("stats-caption").textContent=valid?fmt(from.value)+" — "+fmt(to.value)+" · "+(statsPeople.size===0?"Все операторы":"Суммарно по выбранным операторам")+" · локальная история":"Выберите корректный период";
     document.getElementById("stats-empty").hidden=selected.length>0||!valid;
     document.getElementById("stats-content").hidden=!valid||!selected.length;
     const conflicts=ready.filter(r=>r.conflict).length;
     const assessed=sum("done")+sum("partial")+sum("missing");
     document.getElementById("stats-metrics").innerHTML=[
       ["Звонки",selected.length,n+" готово · "+(selected.length-n)+" в обработке"],
-      ["Клиент согласился",ready.filter(r=>r.outcome==="Клиент согласился").length,"Из "+n+" готовых звонков"],
+      ["Клиент согласился",ready.filter(r=>["Клиент согласился","Согласился"].includes(r.outcome)).length,"Из "+n+" готовых звонков"],
       ["Уход к конкуренту",conflicts,"Подтверждённый признак конфликта"],
       ["Оценено пунктов",assessed,sum("unknown")+" непроверяемых · без штрафа"]
     ].map(([label,value,note])=>'<div class="metric"><span>'+label+'</span><strong>'+value+'</strong><small>'+note+'</small></div>').join("");
-    document.getElementById("outcome-chart").innerHTML=["Клиент согласился","Клиент ушёл","Недостаточно данных","Требует проверки"].map((label,i)=>chartRow(label,ready.filter(r=>r.outcome===label).length,n,i>1?"outline":i?"secondary":"")).join("");
+    document.getElementById("outcome-chart").innerHTML=["Согласился","Не заинтересован","Думает","Просит перезвонить","Ушёл к конкуренту","Отказ из-за цены","Отказ из-за срока","Уже обслуживается","Не тот человек","Негатив к компании","Не определён","Клиент согласился","Клиент ушёл","Недостаточно данных","Требует проверки"].map((label,i)=>chartRow(label,ready.filter(r=>r.outcome===label).length,n,i>1?"outline":i?"secondary":"")).join("");
     document.getElementById("checks-chart").innerHTML=[["Выполнено","done"],["Частично","partial"],["Не выполнено","missing"]].map(([label,key],i)=>chartRow(label,sum(key),assessed,i?"secondary":"")).join("")+'<p class="hint">Корректность: неверные сведения — '+sum("wrong")+'; исправлено оператором — '+sum("fixed")+'. Счётчики учитываются отдельно от полноты.</p>';
     document.getElementById("coverage-chart").innerHTML=chartRow("Оценено",assessed,assessed+sum("unknown"))+chartRow("Непроверяемые",sum("unknown"),assessed+sum("unknown"),"outline")+(assessed?"":'<p class="hint">Оценка не сформирована</p>');
     const dates=[...new Set(period.map(r=>r.date))].sort();
@@ -1108,7 +1109,7 @@ setTimeout(()=>document.getElementById('startup')?.remove(),5200);
     document.getElementById("stats-rows").innerHTML=selected.map(r=>{const pending={queued:"В очереди",transcribing:"Распознавание",analyzing:"Анализ","needs-analysis":"Нужен отчёт",error:"Ошибка",interrupted:"Прервано",cancelled:"Отменено"}[r.state]||"Не завершено";return '<tr><td>'+fmt(r.date)+'</td><td>'+(statsNames[r.id]||r.name||"—")+'</td><td>'+(r.pending?pending:(r.outcome||"—"))+'</td><td>'+(r.reason||"—")+'</td><td>'+(r.conflict?'<span class="pill tight">Да</span>':r.pending?"—":"Нет")+'</td></tr>';}).join("");
     animateCharts(previousCharts);
   }
-  document.querySelectorAll("[data-person]").forEach(b=>b.onclick=()=>{statsPerson=b.dataset.person;renderStats();});
+  document.querySelectorAll("[data-person]").forEach(b=>b.onclick=()=>{toggleStatsPerson(b.dataset.person);});
   [from,to].forEach(el=>el.onchange=()=>{document.querySelectorAll("[data-period]").forEach(b=>b.setAttribute("aria-pressed","false"));renderStats();});
   document.querySelectorAll("[data-period]").forEach(b=>b.onclick=()=>{
     const end=new Date();const start=new Date(end);if(b.dataset.period==='week')start.setDate(start.getDate()-6);if(b.dataset.period==='month')start.setDate(1);const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');to.value=iso(end);from.value=iso(start);
@@ -1179,9 +1180,9 @@ const pane=document.querySelector('[data-side="calls"]');if(!pane)return;const r
  centerDialog.addEventListener('click',event=>{if(event.target===centerDialog){const rect=centerDialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)centerDialog.close();}});
 
 const callScreen=document.querySelector('[data-screen="calls"]'),journalRecords=[];
-const journal=document.createElement('div');journal.className='call-journal';journal.innerHTML='<h1>Звонки</h1><p class="note">Записи отдела и результаты проверки</p><div class="call-table-scroll"><table class="call-table"><thead><tr><th>ФИО оператора</th><th>Название</th><th>Длительность</th><th>Дата звонка</th><th>Мягкий регламент</th><th>Статус клиента</th><th>Конфликт</th><th></th></tr></thead><tbody></tbody></table></div>';callScreen.prepend(journal);
+const journal=document.createElement('div');journal.className='call-journal';journal.innerHTML='<h1>Звонки</h1><p class="note">Учебные записи и результаты проверки</p><div class="call-table-scroll"><table class="call-table"><thead><tr><th>Статус проверки</th><th>ФИО оператора</th><th>Название</th><th>Длительность</th><th>Дата проверки</th><th>Статус клиента</th><th>Теги оператора</th><th>Конфликт</th><th></th></tr></thead><tbody></tbody></table></div>';callScreen.prepend(journal);
 const back=document.createElement('button');back.className='call-back';back.textContent='← Все звонки';journal.after(back);back.onclick=()=>{callDetail=false;applyList();};
-function registerCall(article,r){ensurePageArt(article.querySelector('h1'),'calls');journalRecords.push(r);const tr=document.createElement('tr');r.row=tr;for(const v of [r.name,r.title,r.duration,r.date,r.check,r.outcome,r.id==='sokolova'?'Уход к конкуренту':'—']){const td=document.createElement('td');td.textContent=v;tr.append(td);}const td=document.createElement('td'),b=document.createElement('button');b.textContent='Подробнее →';b.onclick=()=>{current=r.id;callDetail=true;applyList();};td.append(b);tr.append(td);journal.querySelector('tbody').append(tr);
+function registerCall(article,r){ensurePageArt(article.querySelector('h1'),'calls');journalRecords.push(r);const tr=document.createElement('tr');r.row=tr;for(const v of [r.check,r.name,r.title,r.duration,r.date,r.outcome,'—',r.id==='sokolova'?'Уход к конкуренту':'—']){const td=document.createElement('td');td.textContent=v;tr.append(td);}const td=document.createElement('td'),b=document.createElement('button');b.textContent='Подробнее →';b.onclick=()=>{current=r.id;callDetail=true;applyList();};td.append(b);tr.append(td);journal.querySelector('tbody').append(tr);
 const facts=document.createElement('p');facts.className='call-facts';facts.textContent=[r.title,r.duration,r.date,r.check,r.outcome].join(' · ');article.querySelector('h1').after(facts);
 if(r.file){const audio=document.createElement('audio');audio.controls=true;audio.className='call-audio';audio.src=URL.createObjectURL(r.file);facts.after(audio);}else{const note=document.createElement('p');note.className='note';note.textContent='Аудиофайл учебной записи не приложен.';facts.after(note);}
 article.querySelectorAll('h2').forEach(h=>{if(h.textContent==='Реплики')h.textContent='Расшифровка';if(h.textContent==='Исход')h.textContent='Анализ ИИ · исход';});

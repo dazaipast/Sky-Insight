@@ -15,7 +15,8 @@ namespace SkyInsight;
 public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="",string phase="full",bool trial=false);
 public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
-public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
+public sealed record JobOperatorTag(string code,string label,string status);
+public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic,IReadOnlyList<JobOperatorTag> operatorTags);
 public sealed record CallStat(string id,string name,string date,bool pending,string outcome,string reason,bool conflict,int done,int partial,int missing,int wrong,[property: System.Text.Json.Serialization.JsonPropertyName("fixed")] int fixedCount,int unknown,string title,string state,string created,string error);
 public sealed record JobPage(IReadOnlyList<JobListItem> items,int total,int page,int pageSize,IReadOnlyList<string> operators,IReadOnlyList<string> topics,IReadOnlyList<string> ids,IReadOnlyList<string> allIds,int ready,int listen,int errors,int conflict,bool inverted,IReadOnlyList<CallStat> stats);
 public sealed class JobStore
@@ -82,10 +83,13 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             foreach(var key in new[]{"analysis","review"}){
                 using var original=ParseJson(root[key]?.GetValue<string>()??"");var source=original.RootElement;
                 var compact=new System.Text.Json.Nodes.JsonObject();
-                foreach(var name in new[]{"topic","outcome","reason","summary","conflict","checks"}){
+                foreach(var name in new[]{"topic","outcome","reason","summary","conflict","checks","clientStatus","clientStatusCode","clientStatusConfirmed","clientStatusReason"}){
                     if(!source.TryGetProperty(name,out var value))continue;
-                    if(name=="reason"||name=="summary")compact[name]=Brief(value.ValueKind==JsonValueKind.String?value.GetString():"");
+                    if(name=="reason"||name=="summary"||name=="clientStatusReason")compact[name]=Brief(value.ValueKind==JsonValueKind.String?value.GetString():"");
                     else compact[name]=System.Text.Json.Nodes.JsonNode.Parse(value.GetRawText());
+                }
+                if(source.TryGetProperty("operatorFlags",out var flags)&&flags.ValueKind==JsonValueKind.Array){
+                    var list=new System.Text.Json.Nodes.JsonArray();foreach(var flag in flags.EnumerateArray())list.Add(new System.Text.Json.Nodes.JsonObject{["code"]=StringOf(flag,"code"),["label"]=StringOf(flag,"label"),["status"]=StringOf(flag,"status")});compact["operatorFlags"]=list;
                 }
                 if(compact["checks"] is System.Text.Json.Nodes.JsonArray checks)foreach(var check in checks.OfType<System.Text.Json.Nodes.JsonObject>())foreach(var field in check.Select(p=>p.Key).ToArray())if(!new[]{"id","requirementType","completeness","correctness","status"}.Contains(field))check.Remove(field);
                 if(compact["checks"] is System.Text.Json.Nodes.JsonObject manualChecks)foreach(var check in manualChecks.Select(p=>p.Value).OfType<System.Text.Json.Nodes.JsonObject>())foreach(var field in check.Select(p=>p.Key).ToArray())if(field!="completeness"&&field!="correctness")check.Remove(field);
@@ -125,6 +129,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var size=query.TryGetProperty("pageSize",out var sizeNode)&&sizeNode.TryGetInt32(out var sizeValue)?sizeValue:50;
         if(page<1)page=1;if(size<1)size=50;if(size>50)size=50;
         var from=Text(query,"from");var to=Text(query,"to");var person=Text(query,"person");var topic=Text(query,"topic");var bucket=Text(query,"bucket");var search=Text(query,"query").ToLowerInvariant();
+        var clientStatus=Text(query,"clientStatus");var operatorTag=Text(query,"operatorTag");
         var violation=query.TryGetProperty("violation",out var violationNode)&&violationNode.ValueKind==JsonValueKind.True;
         var inverted=from.Length>0&&to.Length>0&&string.CompareOrdinal(from,to)>0;
         using var db=Open();using var transaction=db.BeginTransaction();
@@ -141,13 +146,15 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             if(!job.trial&&jobTopic.Length>0&&!topics.Contains(jobTopic))topics.Add(jobTopic);
             if(!job.trial){if(job.state=="ready")ready++;else if(job.state is "queued" or "transcribing" or "analyzing" or "needs-analysis")listen++;else if(job.state is "error" or "cancelled" or "interrupted")errors++;}
             var conflict=ConflictOf(reviewRoot,analysisRoot);if(!job.trial&&conflict)conflicts++;
-            if(!job.trial){var outcome=FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"outcome")??(job.state=="ready"?"Недостаточно данных":"");stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job.callDate,job.created),job.state!="ready",outcome,Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));}
+            if(!job.trial){var outcome=FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"clientStatus")??FirstText(analysisRoot,"outcome")??(job.state=="ready"?"Недостаточно данных":"");stats.Add(new CallStat("native-"+(job.operatorId.Length>0?job.operatorId:jobPerson),jobPerson,StatDate(job.callDate,job.created),job.state!="ready",outcome,Brief(FirstText(reviewRoot,"reason")??FirstText(analysisRoot,"clientStatusReason")??FirstText(analysisRoot,"reason")??FirstText(analysisRoot,"summary")),conflict,Tally(analysisRoot,reviewRoot,"completeness","status","выполнено полностью","выполнено","done"),Tally(analysisRoot,reviewRoot,"completeness","status","выполнено частично","частично","partial"),Tally(analysisRoot,reviewRoot,"completeness","status","не выполнено","missing"),Tally(analysisRoot,reviewRoot,"correctness",null,"обнаружено несоответствие"),Tally(analysisRoot,reviewRoot,"correctness",null,"несоответствие исправлено"),Tally(analysisRoot,reviewRoot,"completeness","status","недостаточно данных","unknown"),job.title,job.state,job.created,job.error));}
             if(inverted)continue;
             var day=Day(job.callDate,job.created);
             if(from.Length>0&&string.CompareOrdinal(day,from)<0)continue;
             if(to.Length>0&&string.CompareOrdinal(day,to)>0)continue;
             if(person.Length>0&&jobPerson!=person)continue;
             if(topic.Length>0&&jobTopic!=topic)continue;
+            if(clientStatus.Length>0&&(FirstText(reviewRoot,"outcome")??FirstText(analysisRoot,"clientStatus")??FirstText(analysisRoot,"outcome")??"Не определён")!=clientStatus)continue;
+            if(operatorTag.Length>0&&!OperatorTags(analysisRoot).Any(t=>t.code==operatorTag))continue;
             if(violation&&!Violation(analysisRoot,reviewRoot))continue;
             if(bucket is "queued" or "transcribing" or "analyzing" or "needs-analysis"){if(job.state!=bucket)continue;}
             if(bucket=="ready"&&job.state!="ready")continue;
@@ -160,7 +167,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var pages=Math.Max(1,(int)Math.Ceiling(matched.Count/(double)size));if(page>pages)page=pages;
         var items=Slices(db,transaction,matched.ToArray(),size,(page-1)*size).Select(job=>{
             using var analysis=ParseJson(job.analysis);using var review=ParseJson(job.review);
-            return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"outcome")??(job.state=="ready"?"Не определён":""),ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"));
+            return new JobListItem(job.id,job.person,job.title,job.duration,job.callDate,job.created,job.state,job.file,FirstText(review.RootElement,"outcome")??FirstText(analysis.RootElement,"clientStatus")??FirstText(analysis.RootElement,"outcome")??(job.state=="ready"?"Не определён":""),ConflictOf(review.RootElement,analysis.RootElement),StringOf(analysis.RootElement,"topic"),OperatorTags(analysis.RootElement));
         }).ToList();
         transaction.Commit();
         return new JobPage(items,matched.Count,matched.Count==0?1:page,size,operators,topics,matched,allIds,ready,listen,errors,conflicts,inverted,stats);
@@ -171,9 +178,14 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
     static string? FirstText(JsonElement root,string name){var value=StringOf(root,name);return value.Length>0?value:null;}
     static string Brief(string? value){if(string.IsNullOrEmpty(value))return "";return value.Length<=400?value:value[..400]+"…";}
     static string Day(string callDate,string created){var source=callDate.Length>0?callDate:created;var match=System.Text.RegularExpressions.Regex.Match(source??"",@"^(\d{4}-\d{2}-\d{2})");return match.Success?match.Groups[1].Value:"";}
+    static IReadOnlyList<JobOperatorTag> OperatorTags(JsonElement analysis){
+        if(analysis.ValueKind!=JsonValueKind.Object||!analysis.TryGetProperty("operatorFlags",out var flags)||flags.ValueKind!=JsonValueKind.Array)return Array.Empty<JobOperatorTag>();
+        return flags.EnumerateArray().Where(f=>f.ValueKind==JsonValueKind.Object&&CallClassification.OperatorFlags.ContainsKey(StringOf(f,"code"))).Select(f=>new JobOperatorTag(StringOf(f,"code"),CallClassification.OperatorFlags[StringOf(f,"code")],StringOf(f,"status"))).ToArray();
+    }
     static string StatDate(string callDate,string created){var source=callDate.Length>0?callDate:created??"";return source.Length>10?source[..10]:source;}
     static bool ConflictOf(JsonElement review,JsonElement analysis){if(review.ValueKind==JsonValueKind.Object&&review.TryGetProperty("conflict",out _))return review.TryGetProperty("conflict",out var manual)&&manual.ValueKind==JsonValueKind.True;return analysis.ValueKind==JsonValueKind.Object&&analysis.TryGetProperty("conflict",out var model)&&model.ValueKind==JsonValueKind.True;}
     static bool Violation(JsonElement analysis,JsonElement review){
+        if(analysis.ValueKind==JsonValueKind.Object&&analysis.TryGetProperty("operatorFlags",out var flags)&&flags.ValueKind==JsonValueKind.Array&&flags.EnumerateArray().Any(f=>StringOf(f,"status")=="FLAGGED"))return true;
         if(analysis.ValueKind!=JsonValueKind.Object||!analysis.TryGetProperty("checks",out var checks)||checks.ValueKind!=JsonValueKind.Array)return false;
         foreach(var check in checks.EnumerateArray()){
             if(check.ValueKind!=JsonValueKind.Object||StringOf(check,"requirementType")!="обязательное")continue;
@@ -376,7 +388,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                     if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
                     AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
                     job=job with {state="analyzing"};Save(job);
-                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);});
+                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret,textRoles=job.dialog.textRoles&&string.IsNullOrEmpty(job.transcriptReview)},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);},roleReview:job.transcriptReview);
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
                     Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
@@ -411,8 +423,8 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var job=Get(id);
         if(job.state!="ready")throw new InvalidOperationException("Дождитесь завершения анализа.");
         if(string.IsNullOrWhiteSpace(reason))throw new InvalidOperationException("Укажите основание ручной правки.");
-        if(!new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}.Contains(outcome))throw new InvalidOperationException("Неизвестный исход.");
-        if(conflict==true&&outcome!="Клиент ушёл")throw new InvalidOperationException("Признак конфликта сохраняется только вместе с исходом «Клиент ушёл».");
+        if(!CallClassification.ClientStatuses.Values.Concat(new[]{"Клиент согласился","Клиент ушёл","Требует проверки","Недостаточно данных"}).Contains(outcome))throw new InvalidOperationException("Неизвестный исход.");
+        if(conflict==true&&outcome is not ("Клиент ушёл" or "Ушёл к конкуренту"))throw new InvalidOperationException("Признак конфликта сохраняется только вместе с исходом «Клиент ушёл».");
         if(conflict==true&&!TranscriptQuote(reason,job.transcript))throw new InvalidOperationException("Признак конфликта требует цитату клиента из расшифровки в кавычках «».");
         var review=System.Text.Json.Nodes.JsonNode.Parse(job.review.Length>0?job.review:"{}")!.AsObject();
         review["outcome"]=outcome;review["reason"]=reason.Trim();review["reviewer"]=Environment.UserName;review["created"]=DateTimeOffset.Now.ToString("O");
@@ -459,7 +471,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var marked=TranscriptMarkup.Apply(original,roles);
         if(marked==job.transcript)throw new InvalidOperationException("Разметка не изменилась.");
         var review=JsonSerializer.Serialize(new{roles,reason,reviewer=Environment.UserName,created=DateTimeOffset.Now.ToString("O")});
-        var updated=job with{originalTranscript=original,transcript=marked,segments=TranscriptMarkup.ApplyRoles(job.segments,roles),transcriptVersion=job.transcriptVersion+1,transcriptReview=review,analysis="",review="",recordingCoverage=null,state="needs-analysis",error=""};
+        var updated=job with{originalTranscript=original,transcript=marked,segments=TranscriptMarkup.ApplyRoles(job.segments,roles),transcriptVersion=job.transcriptVersion+1,transcriptReview=review,textRoleMarkup="",analysis="",review="",recordingCoverage=null,state="needs-analysis",error=""};
         using(var db=Open()){
             EnsureActivity(db);
             using var transaction=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=transaction;

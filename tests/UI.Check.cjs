@@ -13,3 +13,10 @@ console.log('UI: recording coverage form does not intercept outcome draft; absen
 assert.match(code,/if\(native\)\{refresh\(\)\.catch/, 'Saved connections must load at startup independently of retention UI');
 assert.match(code,/if\(id==='settings'\)refresh\(\)\.catch/, 'Settings must reload saved connections');
 console.log('UI: saved connections load on startup and settings navigation OK');
+
+const html=fs.readFileSync(require('node:path').join(__dirname,'../design/modern/pinterest.html'),'utf8');
+const toggle=html.match(/function toggleStatsPerson\(id\)\{[^\n]+/)[0];
+const selection={statsPeople:new Set(),renderStats(){this.renders=(this.renders||0)+1;}};vm.createContext(selection);vm.runInContext(toggle,selection);
+selection.toggleStatsPerson('a');selection.toggleStatsPerson('b');assert.equal(selection.statsPeople.size,2);selection.toggleStatsPerson('a');assert.deepEqual([...selection.statsPeople],['b']);selection.toggleStatsPerson('b');assert.equal(selection.statsPeople.size,0);selection.toggleStatsPerson('a');selection.toggleStatsPerson('all');assert.equal(selection.statsPeople.size,0);
+assert.match(code,/async function loadImportLogs\(\).*request\('jobs.page'/);assert.match(code,/confirmedTwice:true/);
+console.log('UI: additive analytics selection, deselection, all reset and independent import history OK');

@@ -14,6 +14,8 @@ public static class ReportWriter
     public static void Write(string file,IReadOnlyList<ReportVersion> versions,CancellationToken token=default)
     {
         using var book=new XLWorkbook();
+        var overview=book.AddWorksheet("Обзор");int overviewRow=2;
+        var flagSheet=book.AddWorksheet("Флаги оператора");int flagRow=2;
         var calls=book.AddWorksheet("Звонки");var checks=book.AddWorksheet("Проверки");var evidence=book.AddWorksheet("Доказательства");var info=book.AddWorksheet("Сведения");
         IXLWorksheet? overflow=null;int overflowRow=2,overflowId=0;
         void Cell(IXLWorksheet sheet,int row,int column,object? value){
@@ -44,10 +46,12 @@ public static class ReportWriter
         JsonObject Parse(string text){try{return JsonNode.Parse(text) as JsonObject??new();}catch{return new();}}
         string Offset(string value)=>DateTimeOffset.TryParse(value,out var stamp)?stamp.Offset.ToString():"";
         DateTime? Date(string value)=>DateTimeOffset.TryParse(value,out var parsed)?parsed.DateTime:null;
-        Headers(calls,new[]{"ID звонка","ID версии анализа","Дата добавления","Оператор","Колл-центр","Длительность","Тема","Краткое содержание","Регламент","Версия регламента","Выполнено","Частично","Не выполнено","Неисправленные несоответствия","Исправлено оператором","Недостаточно данных","Требует проверки","Неприменимые","Исход модели","Причина исхода","Конфликт модели","Итоговый конфликт","Проверка руководителем","Исход руководителя","Дата анализа","Провайдер STT","Модель STT","Провайдер LLM","Модель LLM","Состояние","Ошибка","SHA-256 регламента","Дата звонка (если известна)","Смещение даты добавления","Комментарий руководителя","Проверяющий","Дата проверки","Версия расшифровки","Оценено обязательных","Непроверяемые обязательные","Регламент действует с","Регламент действует по","Внешний номер"});
+        Headers(calls,new[]{"ID звонка","ID версии анализа","Дата добавления","Оператор","Колл-центр","Длительность","Тема","Краткое содержание","Регламент","Версия регламента","Выполнено","Частично","Не выполнено","Неисправленные несоответствия","Исправлено оператором","Недостаточно данных","Требует проверки","Неприменимые","Исход модели","Причина исхода","Конфликт модели","Итоговый конфликт","Проверка руководителем","Исход руководителя","Дата анализа","Провайдер STT","Модель STT","Провайдер LLM","Модель LLM","Состояние","Ошибка","SHA-256 регламента","Дата звонка (если известна)","Смещение даты добавления","Комментарий руководителя","Проверяющий","Дата проверки","Версия расшифровки","Оценено обязательных","Непроверяемые обязательные","Регламент действует с","Регламент действует по","Статус клиента","Статус подтверждён","Основание статуса","Флаги оператора","Внешний номер"});
         Headers(checks,new[]{"ID звонка","ID версии","Дата добавления","Оператор","Регламент","Версия регламента","ID проверки","Требование","Фрагмент регламента","Тип","Применимость","Полнота","Корректность","Требует человека","Объяснение","Недостающие сведения","Правильное значение","Источник правильного значения","Комментарий руководителя","Исходная оценка","Исправленная оценка","Проверяющий","Дата проверки","Исправленная корректность","Проверенный интервал: начало, с","Проверенный интервал: конец, с","Полнота записи подтверждена","Полнота расшифровки подтверждена","Проверяющий полноту","Основание полноты","Дата проверки полноты","Ссылки на фрагменты регламента","ID справочного значения","Версия справочного значения"});
         Headers(evidence,new[]{"ID звонка","ID версии","ID проверки","Участник","Цитата","Начало, секунды","Конец, секунды","Назначение","ID реплики","Версия расшифровки","ID сегмента STT"});
         Headers(info,new[]{"Параметр","Значение"});
+        Headers(overview,new[]{"Дата проверки","Оператор","Колл-центр","Запись","Длительность","Статус проверки","Статус клиента","Флаги оператора","Теги требуют проверки","Краткое содержание","Основание статуса","ID звонка"});
+        Headers(flagSheet,new[]{"ID звонка","ID версии анализа","Код","Флаг","Статус","Основание","Ограничения","Пункт регламента","Эталон","В разговоре","ID справочного значения"});
         int callRow=2,checkRow=2,evidenceRow=2,referenceRow=2;IXLWorksheet? referenceSheet=null;
         void Evidence(Job job,string version,string checkId,JsonNode? items,string purpose){
             if(items is not JsonArray array){var quote=Str(items);if(quote.Length>0)Row(evidence,evidenceRow++,job.id,version,checkId,"не определён",quote,null,null,purpose);return;}
@@ -59,6 +63,11 @@ public static class ReportWriter
         }
         foreach(var version in versions){
             token.ThrowIfCancellationRequested();var job=version.job;var analysis=Parse(job.analysis);var review=Parse(job.review);
+            var classification=analysis["operatorFlags"] as JsonArray??new JsonArray();
+            string Tags(string status)=>string.Join("; ",classification.Where(f=>Str(f?["status"])==status).Select(f=>Str(f?["label"])));
+            var state=job.state switch{"ready"=>"Готово к проверке","queued"=>"В очереди","transcribing"=>"Распознавание","analyzing"=>"Анализ","needs-analysis"=>"Ожидает анализа","error"=>"Ошибка","cancelled"=>"Отменено","interrupted"=>"Прервано",_=>job.state};
+            var finalStatus=Str(review["outcome"]);if(finalStatus.Length==0)finalStatus=Str(analysis["clientStatus"]);if(finalStatus.Length==0)finalStatus=Str(analysis["outcome"]);
+            Row(overview,overviewRow++,Date(version.analyzed.Length>0?version.analyzed:job.created),job.person,job.centerName,job.title,job.duration>0?TimeSpan.FromSeconds(job.duration):null,state,finalStatus,Tags("FLAGGED"),Tags("REVIEW_REQUIRED"),Str(analysis["summary"]) is var brief && brief.Length>1000?brief[..1000]+"…":brief,Str(analysis["clientStatusReason"]),job.id);
             foreach(var fact in (JsonNode.Parse(job.references) as JsonArray??new()).OfType<JsonObject>()){
                 if(referenceSheet==null){referenceSheet=book.Worksheets.Add("Справочники");Headers(referenceSheet,new[]{"ID звонка","ID версии анализа","ID значения","Ключ","Версия","Правильное значение","Единица","Источник","Действует с","Действует по","Автор","Дата создания"});}
                 Row(referenceSheet,referenceRow++,job.id,version.versionId,Str(fact["id"]),Str(fact["key"]),fact["version"]?.GetValue<int>(),Str(fact["value"]),Str(fact["unit"]),Str(fact["source"]),Str(fact["effectiveFrom"]),Str(fact["effectiveUntil"]),Str(fact["actor"]),Date(Str(fact["created"])));
@@ -72,11 +81,16 @@ public static class ReportWriter
             if(completed&&assessed==null){assessed=0;unverifiable=0;foreach(var check in mandatory){var completeness=Full(check);if(completeness=="недостаточно данных")unverifiable++;else if(completeness is not ("не применимо" or "требует проверки")&&completeness.Length>0)assessed++;}}
             Row(calls,callRow++,job.id,version.versionId,Date(job.created),job.person,job.centerName,job.duration>0?TimeSpan.FromSeconds(job.duration):null,Str(analysis["topic"]),Str(analysis["summary"]),job.regulationName,job.regulationVersion,
                 completed?Count("выполнено полностью"):null,completed?Count("выполнено частично"):null,completed?Count("не выполнено"):null,completed?mandatory.Count(c=>Str(c["correctness"])=="обнаружено несоответствие"):null,completed?mandatory.Count(c=>Str(c["correctness"])=="несоответствие исправлено"):null,
-                completed?Count("недостаточно данных"):null,completed?Count("требует проверки"):null,completed?Count("не применимо"):null,Str(analysis["outcome"]),Str(analysis["reason"]),Flag(analysis["conflict"]),FinalConflict(analysis,review),job.review.Length>0?"Ручная правка":"Не проверено",Str(review["outcome"]),Date(version.analyzed),job.audio.provider,job.audio.model,job.dialog.provider,job.dialog.model,job.state,job.error,job.regulationHash,Date(job.callDate),Offset(job.created),Str(review["reason"]),Str(review["reviewer"]),Date(Str(review["created"])),job.transcriptVersion,assessed,unverifiable,job.regulationFrom,job.regulationUntil,job.externalId);
+                completed?Count("недостаточно данных"):null,completed?Count("требует проверки"):null,completed?Count("не применимо"):null,Str(analysis["outcome"]),Str(analysis["reason"]),Flag(analysis["conflict"]),FinalConflict(analysis,review),job.review.Length>0?"Ручная правка":"Не проверено",Str(review["outcome"]),Date(version.analyzed),job.audio.provider,job.audio.model,job.dialog.provider,job.dialog.model,job.state,job.error,job.regulationHash,Date(job.callDate),Offset(job.created),Str(review["reason"]),Str(review["reviewer"]),Date(Str(review["created"])),job.transcriptVersion,assessed,unverifiable,job.regulationFrom,job.regulationUntil,Str(analysis["clientStatus"]),Flag(analysis["clientStatusConfirmed"]),Str(analysis["clientStatusReason"]),analysis["operatorFlags"] is JsonArray fs?string.Join("; ",fs.Select(f=>Str(f?["label"])+" ("+Str(f?["status"])+")")):"",job.externalId);
             foreach(var check in all.OfType<JsonObject>()){
                 var checkId=Str(check["id"]);var completeness=Full(check);var manual=review["checks"]?[checkId];
                 Row(checks,checkRow++,job.id,version.versionId,Date(job.created),job.person,job.regulationName,job.regulationVersion,checkId,Str(check["requirement"]),Str(check["regulationQuote"]),Str(check["requirementType"]),completeness=="не применимо"?"Не применимо":"Применимо / уточнить",completeness,Str(check["correctness"]),completeness is "недостаточно данных" or "требует проверки",Str(check["explanation"]),Str(check["missingInformation"]),Str(check["correctValue"]),Str(check["referenceQuote"]),Str(manual?["reason"]),completeness,Str(manual?["completeness"]),Str(manual?["reviewer"]),Date(Str(manual?["created"])),Str(manual?["correctness"]),check["checkedInterval"]?["startSeconds"]?.GetValue<double>(),check["checkedInterval"]?["endSeconds"]?.GetValue<double>(),job.recordingCoverage?.recordingComplete,job.recordingCoverage?.transcriptComplete,job.recordingCoverage?.reviewer,job.recordingCoverage?.reason,Date(job.recordingCoverage?.created??""),check["regulationSources"]?.ToJsonString(),Str(check["referenceId"]),check["referenceVersion"]?.GetValue<int>());
                 Evidence(job,version.versionId,checkId,check["evidence"],"Пункт регламента");
+            }
+            Evidence(job,version.versionId,"",analysis["clientStatusEvidence"],"Статус клиента");
+            if(analysis["operatorFlags"] is JsonArray operatorFlags)foreach(var flag in operatorFlags){
+                Row(flagSheet,flagRow++,job.id,version.versionId,Str(flag?["code"]),Str(flag?["label"]),Str(flag?["status"]),Str(flag?["explanation"]),flag?["limitations"]?.ToJsonString(),Str(flag?["regulationQuote"]),Str(flag?["expectedValue"]),Str(flag?["observedValue"]),Str(flag?["referenceId"]));
+                Evidence(job,version.versionId,"flag-"+Str(flag?["code"]),flag?["evidence"],"Флаг оператора");
             }
             Evidence(job,version.versionId,"",analysis["outcomeEvidence"],"Исход разговора");
             Evidence(job,version.versionId,"",analysis["conflictEvidence"],"Уход к конкуренту");
@@ -94,6 +108,7 @@ public static class ReportWriter
             ("Ограничения","Результаты ИИ требуют проверки. Технические дефекты и неизвестное авторство не являются доказательством нарушения.")
         };
         int infoRow=2;foreach(var item in settings)Row(info,infoRow++,item.Item1,item.Item2);
+        overview.Position=1;calls.Position=2;flagSheet.Position=3;
         book.Style.Font.FontName="Calibri";book.Style.Font.FontSize=11;book.Style.Font.FontColor=XLColor.FromHtml("#1F2428");
         foreach(var sheet in book.Worksheets)Present(sheet);
         void Present(IXLWorksheet sheet){
@@ -122,12 +137,14 @@ public static class ReportWriter
         }
         static (double width,bool wrap) ColumnShape(string title)=>title switch{
             "ID звонка" or "SHA-256 регламента" or "Внешний номер"=> (30,false),
-            "Краткое содержание" or "Цитата" or "Фрагмент регламента" or "Объяснение" or "Требование"=> (44,true),
+            "Флаги оператора" or "Теги требуют проверки" or "Основание" or "Ограничения" or "Основание статуса" or "Пункт регламента" or "Краткое содержание" or "Цитата" or "Фрагмент регламента" or "Объяснение" or "Требование"=> (44,true),
             "Причина исхода" or "Комментарий руководителя" or "Недостающие сведения" or "Правильное значение" or "Источник правильного значения" or "Ошибка" or "Значение"=> (38,true),
             "Дата добавления" or "Дата анализа" or "Дата проверки" or "Дата звонка (если известна)"=> (22,false),
             "Длительность" or "Версия регламента" or "Версия расшифровки" or "Смещение даты добавления" or "Начало, секунды" or "Конец, секунды"=> (16,false),
             "Выполнено" or "Частично" or "Не выполнено" or "Исправлено оператором" or "Недостаточно данных" or "Требует проверки" or "Неприменимые" or "Оценено обязательных" or "Непроверяемые обязательные"=> (16,false),
             "Неисправленные несоответствия"=> (18,false),
+            "Оператор" or "Колл-центр" or "Запись"=> (28,true),
+            "Статус клиента" or "Статус проверки"=> (22,true),
             "Параметр"=> (28,false),
             _=> (22,false)
         };

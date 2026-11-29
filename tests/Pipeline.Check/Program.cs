@@ -90,10 +90,11 @@ using(var archive=System.IO.Compression.ZipFile.OpenRead(Directory.GetFiles(Path
 }
 
 var raw="[00:12] Участник 0: Добрый день, меня зовут Анна."+Environment.NewLine+"[01:00] Участник 1: Спасибо.";
-store.Save(ready with{transcript=raw,state="ready"});
+store.Save(ready with{transcript=raw,state="ready",textRoleMarkup="stale-automatic-markup"});
 store.MarkTranscript("test",new(){{0,"оператор"},{1,"клиент"}},"Прослушаны обе реплики.");
 var marked=store.List().Single();
 if(marked.originalTranscript!=raw||marked.transcriptVersion!=2||!marked.transcript.Contains("[00:12] Оператор: Добрый день")||marked.analysis.Length!=0||marked.state!="needs-analysis")throw new Exception("Transcript versioning failed");
+if(marked.textRoleMarkup.Length!=0)throw new Exception("Confirmed roles retained stale automatic markup");
 if(store.ReportRows(new[]{"test"}).Single().job.transcript!=raw)throw new Exception("Previous analysis changed by role marking");
 store.MarkTranscript("test",new(){{0,"клиент"},{1,"оператор"}},"Исправлена разметка.");
 if(store.List().Single().originalTranscript!=raw||store.List().Single().transcriptVersion!=3)throw new Exception("Original transcript overwritten");
@@ -285,11 +286,15 @@ try{store.ConfirmCoverage(coverageJob.id,true,true,"");throw new Exception("Empt
 Console.WriteLine("Recording coverage: persisted attestation, stale analysis and duration invalidation OK");
 
 var projectionJob=store.Get("page-b");
-var privateAnalysis=JsonSerializer.Serialize(new{topic="projection-fixture",summary="brief",outcome="Клиент ушёл",checks=new[]{new{id="c1",requirementType="обязательное",completeness="не выполнено",correctness="обнаружено несоответствие",evidence=new[]{new{quote="PRIVATE-EVIDENCE-7741"}}}}});
+var privateAnalysis=JsonSerializer.Serialize(new{topic="projection-fixture",summary="brief",outcome="Клиент ушёл",clientStatus="Думает",clientStatusCode="THINKING",operatorFlags=new[]{new{code="PRESSURE",label="Давление на клиента",status="FLAGGED",evidence=new[]{new{quote="PRIVATE-FLAG-EVIDENCE-7741"}}}},checks=new[]{new{id="c1",requirementType="обязательное",completeness="не выполнено",correctness="обнаружено несоответствие",evidence=new[]{new{quote="PRIVATE-EVIDENCE-7741"}}}}});
 var privateReview=JsonSerializer.Serialize(new{checks=new{c1=new{completeness="выполнено полностью",correctness="соответствует справочнику",reason="PRIVATE-REVIEW-7741"}}});
 store.Save(projectionJob with{analysis=privateAnalysis,review=privateReview,transcript="PRIVATE-TRANSCRIPT-7741"});
 using var projectionQuery=JsonDocument.Parse("{\"topic\":\"projection-fixture\",\"pageSize\":1}");
 var projected=store.Page(projectionQuery.RootElement);
+if(projected.items.Single().outcome!="Думает")throw new Exception("Client classification missing from list projection");
+if(projected.items.Single().operatorTags.Count!=1||projected.items.Single().operatorTags[0].code!="PRESSURE"||projected.items.Single().operatorTags[0].status!="FLAGGED")throw new Exception("Operator tags missing from paged list");
+using(var clientFilter=JsonDocument.Parse("{\"topic\":\"projection-fixture\",\"clientStatus\":\"Думает\",\"operatorTag\":\"PRESSURE\"}")){if(store.Page(clientFilter.RootElement).total!=1)throw new Exception("Combined client and tag filter lost match");}
+using(var tagFilter=JsonDocument.Parse("{\"topic\":\"projection-fixture\",\"operatorTag\":\"WRONG_PRICE\"}")){if(store.Page(tagFilter.RootElement).total!=0)throw new Exception("Unmatched operator tag accepted");}
 if(projected.total!=1||projected.stats.Single(s=>s.title==projectionJob.title).wrong!=0)throw new Exception("Manual review not refreshed in projection");
 using(var db=new Microsoft.Data.Sqlite.SqliteConnection("Data Source="+Path.Combine(folder,"skyinsight.db"))){
  db.Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM job_list WHERE id='page-b'";
@@ -379,6 +384,14 @@ JobStore.CopyRestoredFiles(failedSource,failedDestination);
 if(Directory.GetFiles(failedDestination).Length!=3)throw new Exception("Restore retry did not recover copied files");
 Console.WriteLine("Restore copy: locked source rolls back newly copied files, preserves existing files and permits retry OK");
 
+var deleteId="delete-fixture";var deleteFile="delete-fixture.wav";
+File.WriteAllText(Path.Combine(JobStore.AudioDirectory,deleteFile),"synthetic");
+store.Save(ready with{id=deleteId,file=deleteFile,state="queued"});
+try{new RetentionStore().DeleteCall(deleteId);throw new Exception("Active job deleted");}catch(InvalidOperationException){}
+store.Save(ready with{id=deleteId,file=deleteFile,state="ready"});
+new RetentionStore().DeleteCall(deleteId);
+if(store.List().Any(j=>j.id==deleteId)||File.Exists(Path.Combine(JobStore.AudioDirectory,deleteFile)))throw new Exception("Individual deletion retained job or audio");
+Console.WriteLine("Individual deletion: active job blocked; completed job/audio removed OK");
 class FixtureHandler(Func<HttpRequestMessage,string> reply):HttpMessageHandler{
  protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(reply(request),Encoding.UTF8,"application/json")});
 }

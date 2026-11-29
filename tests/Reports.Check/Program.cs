@@ -13,7 +13,7 @@ var analysis=JsonSerializer.Serialize(new{summary=new string('я',40000),outcome
  new{id="c1",requirement="Требование",requirementType="обязательное",regulationQuote="Оператор представляется",completeness="выполнено полностью",correctness="не проверено",explanation="Подтверждено",evidence=new[]{new{quote="Первая цитата",speaker="оператор",startSeconds=12,endSeconds=15,utteranceId="line-1",segmentId="seg-1"},new{quote="Вторая цитата",speaker="оператор",startSeconds=18,endSeconds=20,utteranceId="line-2",segmentId="seg-2"}}},
  new{id="c2",requirement="Рекомендация",requirementType="рекомендация",regulationQuote="Желательно",completeness="выполнено полностью",correctness="не проверено",explanation="Не обязательно",evidence=Array.Empty<object>()}
  }});
-var job=new Job("synthetic","test.wav","=HYPERLINK(опасно)","2026-11-28T10:00:00+03:00","test.wav","ready","Текст",analysis,"",connection,connection,"Правила","Тест",duration:72,regulationName:"Вводные фразы",regulationVersion:2,regulationFrom:"2026-01-01",regulationUntil:"2026-12-31");
+var job=new Job("synthetic","test.wav","=HYPERLINK(опасно)","2026-11-28T10:00:00+03:00","test.wav","ready","Текст",analysis,"",connection,connection,"Правила","Тест",duration:72,regulationName:"Вводные фразы",regulationVersion:2,regulationFrom:"2026-01-01",regulationUntil:"2026-12-31",externalId:"external-fixture");
 job=job with{review=JsonSerializer.Serialize(new{checks=new{c1=new{completeness="выполнено частично",correctness="соответствует справочнику",reason="Прослушано",reviewer="Fixture",created="2026-11-28T11:00:00+03:00"}}})};
 var file=Path.Combine(folder,"report.xlsx");
 ReportWriter.Write(file,new[]{new ReportVersion(job,"42","2026-11-28T10:10:00+03:00")});
@@ -23,6 +23,7 @@ using(var book=new XLWorkbook(file)){
  int Named(string title){var sheet=book.Worksheet("Звонки");for(int i=1;i<=sheet.Row(1).LastCellUsed()!.Address.ColumnNumber;i++)if(sheet.Cell(1,i).GetString()==title)return i;throw new Exception("Missing column "+title);}
  if(book.Worksheet("Звонки").Cell(2,Named("Оценено обязательных")).GetValue<int>()!=1||book.Worksheet("Звонки").Cell(2,Named("Непроверяемые обязательные")).GetValue<int>()!=2)throw new Exception("Coverage columns lost the assessed and unverifiable counts");
  if(book.Worksheet("Звонки").Cell(2,Named("Регламент действует с")).GetString()!="2026-01-01"||book.Worksheet("Звонки").Cell(2,Named("Регламент действует по")).GetString()!="2026-12-31")throw new Exception("Regulation effective dates missing from exported snapshot");
+ if(book.Worksheet("Звонки").Cell(2,Named("Внешний номер")).GetString()!="external-fixture")throw new Exception("External number lost during classification merge");
  if(book.Worksheet("Проверки").LastRowUsed()!.RowNumber()!=3)throw new Exception("Checks lost");
  if(book.Worksheet("Доказательства").LastRowUsed()!.RowNumber()!=4)throw new Exception("Multiple evidence lost");
  if(book.Worksheet("Доказательства").Cell(2,7).GetDouble()!=15||book.Worksheet("Доказательства").Cell(2,11).GetString()!="seg-1")throw new Exception("Exact STT end or segment ID lost in XLSX");
@@ -116,3 +117,20 @@ var referenceFile=Path.Combine(folder,"references.xlsx");var factSnapshot=JsonSe
 ReportWriter.Write(referenceFile,new[]{new ReportVersion(job with{references=factSnapshot},"facts-version","2026-11-28T12:00:00+03:00")});
 using(var book=new XLWorkbook(referenceFile)){var sheet=book.Worksheet("Справочники");if(sheet.Cell(2,3).GetString()!="fact-1"||sheet.Cell(2,6).GetString()!="500"||sheet.Cell(2,8).GetString()!="Synthetic price document")throw new Exception("Reference snapshot missing from XLSX");}
 Console.WriteLine("XLSX immutable reference fact source/value/version snapshot OK");
+
+var classified=System.Text.Json.Nodes.JsonNode.Parse(analysis)!.AsObject();classified["clientStatus"]="Думает";classified["clientStatusConfirmed"]=true;classified["clientStatusReason"]="Отложил решение";
+classified["operatorFlags"]=System.Text.Json.Nodes.JsonNode.Parse("""[{"code":"PRESSURE","label":"Давление на клиента","status":"REVIEW_REQUIRED","explanation":"Synthetic flag","evidence":[{"quote":"Цитата","speaker":"оператор"}]}]""");
+var classifiedFile=Path.Combine(folder,"classification.xlsx");ReportWriter.Write(classifiedFile,new[]{new ReportVersion(job with{analysis=classified.ToJsonString()},"classification-version","2026-11-28T12:00:00+03:00")});
+using(var book=new XLWorkbook(classifiedFile)){
+ var sheet=book.Worksheet("Флаги оператора");if(sheet.Cell(2,3).GetString()!="PRESSURE"||sheet.Cell(2,5).GetString()!="REVIEW_REQUIRED")throw new Exception("Operator flags lost from XLSX");
+ var calls=book.Worksheet("Звонки");var status=calls.Row(1).CellsUsed().Single(c=>c.GetString()=="Статус клиента").Address.ColumnNumber;if(calls.Cell(2,status).GetString()!="Думает")throw new Exception("Client status lost from XLSX");
+}
+Console.WriteLine("XLSX client status and separate operator flags sheet OK");
+
+using(var book=new XLWorkbook(classifiedFile)){
+ if(book.Worksheet(1).Name!="Обзор")throw new Exception("Compact overview must be first sheet");
+ var overview=book.Worksheet("Обзор");if(overview.Cell(2,7).GetString()!="Думает"||!overview.Cell(2,9).GetString().Contains("Давление на клиента"))throw new Exception("Overview loses client status or preliminary flag");
+ if(overview.Cell(2,8).GetString().Contains("Давление"))throw new Exception("Preliminary flag shown as confirmed");
+ if(overview.Column(9).Width<30||!overview.Cell(2,9).Style.Alignment.WrapText)throw new Exception("Overview flag wrapping missing");
+}
+Console.WriteLine("Excel overview: first sheet, client status, confirmed vs preliminary tags and wrapping OK");

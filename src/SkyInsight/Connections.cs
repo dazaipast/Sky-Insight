@@ -201,12 +201,13 @@ public sealed class Connections
             }
         }
     }
-    public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]",RecordingCoverage? coverage=null,string references="[]",string textRoleMarkup="",Action<string>? roleMarkupSaved=null)
+    public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]",RecordingCoverage? coverage=null,string references="[]",string textRoleMarkup="",Action<string>? roleMarkupSaved=null,string roleReview="")
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);if(c.provider=="gigaam")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");c=await ResolveOAuth(c);using var client=Client(c);
         if(transcript.Length+regulation.Length+references.Length>200000)throw new InvalidOperationException("Вход превышает 200 000 символов. Автоматическое обрезание запрещено; разделите материал или выберите подходящий конвейер.");
         if(c.idAnalysis&&(c.kind!="dialog"||c.provider is not ("openai" or "compatible" or "local")))throw new InvalidOperationException("Этот провайдер не поддерживает строгий режим JSON Schema в приложении.");
-        if(c.textRoles){
+        var useTextRoles=c.textRoles&&string.IsNullOrEmpty(roleReview);
+        if(useTextRoles){
             if(!string.IsNullOrEmpty(textRoleMarkup)){var cached=System.Text.Json.Nodes.JsonNode.Parse(textRoleMarkup);if(cached?["sourceHash"]?.GetValue<string>()!=TextRoleMarkup.Hash(transcript))textRoleMarkup="";}
             if(!c.idAnalysis)throw new InvalidOperationException("Разметка текста требует анализа по ID.");
             if(string.IsNullOrWhiteSpace(textRoleMarkup)){
@@ -217,8 +218,8 @@ public sealed class Connections
             }
             _=TextRoleMarkup.Read(textRoleMarkup,transcript);
         }
-        var instruction=c.idAnalysis?IdAnalysisContract.Instruction:AnalysisContract.Instruction;
-        var prompt=c.idAnalysis?JsonSerializer.Serialize(new{requirements=IdAnalysisContract.Requirements(regulation),utterances=c.textRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript),references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage}):JsonSerializer.Serialize(new{transcript,utterances=AnalysisContract.Utterances(transcript),regulation,references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage});
+        var instruction=(c.idAnalysis?IdAnalysisContract.Instruction:AnalysisContract.Instruction)+"\n"+CallClassification.Rules;
+        var prompt=c.idAnalysis?JsonSerializer.Serialize(new{classificationCatalog=CallClassification.Catalog(),requirements=IdAnalysisContract.Requirements(regulation),utterances=useTextRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript,segments,roleReview),references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage}):JsonSerializer.Serialize(new{classificationCatalog=CallClassification.Catalog(),transcript,utterances=AnalysisContract.Utterances(transcript,segments,roleReview),regulation,references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage});
         JsonDocument result;
         if(c.provider=="anthropic")result=await Send(client,c,"messages",JsonContent.Create(new{model=c.model,max_tokens=8192,system=instruction,messages=new[]{new{role="user",content=prompt}}}));
         else if(c.provider=="gemini")result=await Send(client,c,"models/"+Uri.EscapeDataString(c.model)+":generateContent",JsonContent.Create(new{systemInstruction=new{parts=new[]{new{text=instruction}}},contents=new[]{new{parts=new[]{new{text=prompt}}}},generationConfig=new{responseMimeType="application/json"}}));
@@ -229,7 +230,7 @@ public sealed class Connections
                 c.provider=="gemini"?string.Join("\n",result.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").EnumerateArray().Select(x=>x.GetProperty("text").GetString())):
                 result.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
             text=text.Trim();if(text.StartsWith("```")){var first=text.IndexOf((char)10);var last=text.LastIndexOf("```");if(first>=0&&last>first)text=text.Substring(first+1,last-first-1);}
-            return c.idAnalysis?IdAnalysisContract.Validate(text,transcript,regulation,segments,coverage,references,c.textRoles?textRoleMarkup:""):AnalysisContract.Validate(text,transcript,regulation,segments,coverage,references);
+            return c.idAnalysis?IdAnalysisContract.Validate(text,transcript,regulation,segments,coverage,references,useTextRoles?textRoleMarkup:""):AnalysisContract.Validate(text,transcript,regulation,segments,coverage,references);
         }
     }
     public static async Task<TranscriptionResult> TranscribeDetailed(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null,double? durationSeconds=null){
