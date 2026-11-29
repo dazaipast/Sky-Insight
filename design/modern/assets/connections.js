@@ -16,6 +16,7 @@
  ['google','Google Cloud Speech',['audio'],'https://speech.googleapis.com/v1','default','API-ключ','Синхронно: до одной минуты и 10 МБ; WAV/FLAC с корректными заголовками.'],
  ['azure','Microsoft Azure Speech',['audio'],'https://YOUR-REGION.api.cognitive.microsoft.com','default','Ключ ресурса','Fast transcription API. Укажите адрес вашего ресурса Speech.'],
  ['local','Локальный сервер',['audio','dialog'],'http://127.0.0.1:8080/v1','gigaam-v3-e2e-rnnt','Ключ, если нужен','Сервер распознавания: совместимый audio/transcriptions. Название модели и адрес задаются по настройкам сервера. Само приложение модели не запускает.'],
+ ['gigaam','GigaAM API',['audio'],'https://192.168.0.136:8443/v1','gigaam-v3-e2e-rnnt','API-ключ','Распознавание на другом компьютере. Укажите HTTPS-адрес этого компьютера, модель gigaam-v3-e2e-rnnt и ключ. Отчёт выбирается отдельным подключением.'],
  ['compatible','Совместимый сервер',['audio','dialog'],'https://your-server.example/v1','model-id','API-ключ','Отдельно проверяются Chat Completions и multipart audio/transcriptions.']
  ];
  let pool=[],jobs=[],sequence=0,editing=null,detail=null,bucket='',filterBar=null,listPage=1,filteredIds=[],allJobIds=[];const durationPending=new Set();const selectedJobIds=new Set();const listPageSize=50;

@@ -46,7 +46,7 @@ public static class AudioConvert
         if(connection.provider=="yandex"&&connection.endpoint.TrimEnd('/').EndsWith("/stt/v3"))return extension is not ".wav" and not ".ogg" and not ".mp3";
         if(connection.provider=="yandex")return extension!=".ogg";
         if(connection.provider=="salute")return extension is not ".wav" and not ".ogg";
-        if(connection.provider is "local" or "compatible")return extension!=".wav"&&HasExecutable();
+        if(connection.provider is "local" or "compatible" or "gigaam")return extension!=".wav"&&HasExecutable();
         return false;
     }
 

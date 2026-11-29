@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace SkyInsight;
-public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="");
+public record Job(string id,string title,string person,string created,string file,string state,string transcript,string analysis,string error,Connection audio,Connection dialog,string regulation,string basis,string remoteId="",string review="",double duration=0,string regulationId="",string regulationName="",int regulationVersion=0,string regulationHash="",string operatorId="",string centerId="",string centerName="",string centerAddress="",string callDate="",string originalTranscript="",int transcriptVersion=1,string transcriptReview="",string segments="[]",string transfer="local",string contentHash="",string externalId="",RecordingCoverage? recordingCoverage=null,string regulationFrom="",string regulationUntil="",string references="[]",string textRoleMarkup="",string phase="full");
 public sealed record ImportResult(string message,int queued,bool cancelled=false);
 public sealed record ActivityRow(long id,string created,string actor,string action,string? jobId);
 public sealed record JobListItem(string id,string person,string title,double duration,string callDate,string created,string state,string file,string outcome,bool conflict,string topic);
@@ -305,7 +305,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                     copied.Add((item.hash,item.duration,id,storedName,title));
                 }
             }catch{foreach(var made in copied){var path=Path.Combine(AudioDirectory,made.storedName);if(File.Exists(path))File.Delete(path);}throw;}
-            try{SaveBatch(copied.Select(item=>new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId,regulationFrom:document.effectiveFrom,regulationUntil:document.effectiveUntil,references:referenceSnapshot)),false);}
+            try{SaveBatch(copied.Select(item=>new Job(item.id,item.title,person,DateTimeOffset.Now.ToString("O"),item.storedName,"queued","","","",audio with{secret=""},dialog with{secret=""},regulation,basis,duration:item.duration,regulationId:document.id,regulationName:document.name,regulationVersion:document.version,regulationHash:document.hash,operatorId:member.id,centerId:center.id,centerName:center.name,centerAddress:center.address,callDate:callDate,contentHash:item.hash,externalId:externalId,regulationFrom:document.effectiveFrom,regulationUntil:document.effectiveUntil,references:referenceSnapshot,phase:"transcript")),false);}
             catch{foreach(var item in copied){var path=Path.Combine(AudioDirectory,item.storedName);if(File.Exists(path))File.Delete(path);}throw;}
             Changed?.Invoke();
             if(copied.Count==0)return new ImportResult("Новых файлов нет: повтор уже есть в списке.",0);
@@ -367,6 +367,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                         if(string.IsNullOrWhiteSpace(recognition.text))throw new InvalidOperationException("Речь не распознана.");
                         job=job with {transcript=recognition.text,segments=recognition.segments,transfer="downloaded"};Save(job);
                     }
+                    if(job.phase=="transcript"){job=job with{state="needs-analysis",error=""};Save(job);continue;}
                     d=connections.Read().Find(c=>c.id==job.dialog.id);
                     if(d==null||!d.enabled||!d.approved||!d.verified)throw new InvalidOperationException("Разрешение на анализ отозвано или подключение больше не проверено.");
                     if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
@@ -475,7 +476,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             RegulationStore.ValidateCallDate(rules,job.callDate);
             job=job with{regulationId=rules.id,regulation=rules.text,regulationName=rules.name,regulationVersion=rules.version,regulationHash=rules.hash,regulationFrom=rules.effectiveFrom,regulationUntil=rules.effectiveUntil};
         }
-        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},references=JsonSerializer.Serialize(new ReferenceStore().ForDate(job.callDate))});_=Run(connections);
+        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},references=JsonSerializer.Serialize(new ReferenceStore().ForDate(job.callDate)),phase="full"});_=Run(connections);
     }
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};

@@ -73,6 +73,7 @@ public sealed class Connections
                 if(value.kind!="audio"&&value.kind!="dialog")throw new InvalidOperationException("Выберите назначение.");
                 if(value.textRoles&&!value.idAnalysis)throw new InvalidOperationException("Разметка ролей по тексту требует строгого анализа по ID.");
                 if(value.idAnalysis&&(value.kind!="dialog"||value.provider is not ("openai" or "compatible" or "local")))throw new InvalidOperationException("Строгий анализ по ID доступен для OpenAI-совместимых подключений анализа. Сервер должен поддерживать json_schema.");
+                if(value.provider=="gigaam"&&value.kind!="audio")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");
                 if(value.speakerLabeling&&(value.provider!="yandex"||value.kind!="audio"||!value.endpoint.TrimEnd('/').EndsWith("/stt/v3")))throw new InvalidOperationException("Разделение голосов этим переключателем поддерживается только SpeechKit v3 для моно записи.");
                 ValidateEndpoint(value);
                 old=items.Find(c=>c.id==value.id);
@@ -117,9 +118,10 @@ public sealed class Connections
     {
         if(!Uri.TryCreate(c.endpoint,UriKind.Absolute,out var uri)||!string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))throw new InvalidOperationException("Укажите базовый адрес без параметров и паролей.");
         if(uri.Scheme!="https" && !(c.provider=="local"&&uri.IsLoopback&&uri.Scheme=="http"))throw new InvalidOperationException("Нужен HTTPS. HTTP разрешён только локальному серверу на этом компьютере.");
-        if(c.provider!="local"&&c.provider!="compatible"&&!uri.IsDefaultPort)throw new InvalidOperationException("Для облачного провайдера разрешён стандартный порт HTTPS.");
+        if(c.provider!="local"&&c.provider!="compatible"&&c.provider!="gigaam"&&!uri.IsDefaultPort)throw new InvalidOperationException("Для облачного провайдера разрешён стандартный порт HTTPS.");
         var hosts=new Dictionary<string,string[]>{{"openai",new[]{"api.openai.com"}},{"yandex",new[]{"ai.api.cloud.yandex.net","stt.api.cloud.yandex.net"}},{"anthropic",new[]{"api.anthropic.com"}},{"gemini",new[]{"generativelanguage.googleapis.com"}},{"mistral",new[]{"api.mistral.ai"}},{"deepseek",new[]{"api.deepseek.com"}},{"qwen",new[]{"dashscope-intl.aliyuncs.com","dashscope.aliyuncs.com"}},{"gigachat",new[]{"gigachat.devices.sberbank.ru","api.giga.chat"}},{"salute",new[]{"smartspeech.sber.ru"}},{"deepgram",new[]{"api.deepgram.com"}},{"assembly",new[]{"api.assemblyai.com"}},{"google",new[]{"speech.googleapis.com"}}};
-        if(c.provider=="local"||c.provider=="compatible"){if(!c.approved)throw new InvalidOperationException("Подтвердите разрешённый адрес сервера.");}
+        if(c.provider=="gigaam"){if(uri.IsLoopback)throw new InvalidOperationException("GigaAM API работает на другом компьютере. Укажите его HTTPS-адрес.");if(!c.approved)throw new InvalidOperationException("Подтвердите разрешённый адрес сервера.");}
+        else if(c.provider=="local"||c.provider=="compatible"){if(!c.approved)throw new InvalidOperationException("Подтвердите разрешённый адрес сервера.");}
         else if(c.provider=="azure"){if(!uri.Host.EndsWith(".cognitiveservices.azure.com")&&!uri.Host.EndsWith(".api.cognitive.microsoft.com"))throw new InvalidOperationException("Укажите адрес ресурса Azure Speech.");}
         else if(!hosts.TryGetValue(c.provider,out var allowed)||!allowed.Contains(uri.Host))throw new InvalidOperationException("Адрес не соответствует выбранному провайдеру.");
     }
@@ -195,7 +197,7 @@ public sealed class Connections
     }
     public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]",RecordingCoverage? coverage=null,string references="[]",string textRoleMarkup="",Action<string>? roleMarkupSaved=null)
     {
-        RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);using var client=Client(c);
+        RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);if(c.provider=="gigaam")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");c=await ResolveOAuth(c);using var client=Client(c);
         if(transcript.Length+regulation.Length+references.Length>200000)throw new InvalidOperationException("Вход превышает 200 000 символов. Автоматическое обрезание запрещено; разделите материал или выберите подходящий конвейер.");
         if(c.idAnalysis&&(c.kind!="dialog"||c.provider is not ("openai" or "compatible" or "local")))throw new InvalidOperationException("Этот провайдер не поддерживает строгий режим JSON Schema в приложении.");
         if(c.textRoles){
@@ -232,7 +234,7 @@ public sealed class Connections
     public static async Task<string> Transcribe(Connection c,string file,Action<string>? remoteCreated=null,string remoteId="",CancellationToken cancellationToken=default,Action<string>? stage=null,double? durationSeconds=null)
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);c=await ResolveOAuth(c);if(c.kind!="audio")throw new InvalidOperationException("Нужно подключение распознавания.");
-        if(c.provider is "local" or "compatible")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
+        if(c.provider is "local" or "compatible" or "gigaam")file=await AudioConvert.EnsureContainer(c,file,cancellationToken);
         var size=new FileInfo(file).Length;if(size>24*1024*1024)throw new InvalidOperationException("Для этого этапа поддерживаются файлы до 24 МБ.");
         using var client=Client(c);JsonDocument result;
         if(c.provider=="deepgram"){

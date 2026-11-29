@@ -573,3 +573,5 @@ input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:none!
 .directory-members,.center-tabs{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 .center-tabs .center-tab svg{width:17px;height:17px;flex:none}
 @media(max-height:700px){.directory-center>.directory-members{max-height:280px}}
+.flag-chip{display:inline-block;margin:8px 8px 0 0;padding:6px 10px;border:1px solid var(--line);border-radius:999px;font-size:12px}
+.flag-chip.conflict,.client-status-conflict{color:#fb7185;border-color:#fb7185;background:color-mix(in srgb,#fb7185 16%,transparent)}
