@@ -47,6 +47,7 @@ LicenseNotAccepted=Я &не принимаю условия соглашения
 SetupAppRunningError=Sky Insight сейчас работает.%n%nЗакройте его через «Выход» в трее, затем нажмите «ОК». «Отмена» прервёт установку.
 
 [Files]
+Source: "..\release\setup-ui\SkyInsight.SetupUi.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\release\setup-ui\SkyInsight.SetupUi.exe"; Flags: dontcopy
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#WebViewInstaller}"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -111,10 +112,37 @@ begin
   ReleaseInstalling;
 end;
 
+function SwitchPresent(const Name: String): Boolean;
+begin
+  Result := ExpandConstant('{param:' + Name + '|missing}') <> 'missing';
+end;
+
 function InitializeUninstall: Boolean;
+var
+  Code: Integer;
+  Dir, Source, Dest, Args: String;
 begin
   HoldInstalling;
-  Result := True;
+  if SwitchPresent('VERYSILENT') or SwitchPresent('SILENT') or (ExpandConstant('{param:SKIPUI|0}') = '1') then begin
+    Result := True;
+    Exit;
+  end;
+  Source := ExpandConstant('{app}\SkyInsight.SetupUi.exe');
+  if not FileExists(Source) then begin
+    Result := True;
+    Exit;
+  end;
+  Dir := ExpandConstant('{%TEMP}\SkyInsight-SetupUi');
+  ForceDirectories(Dir);
+  Dest := Dir + '\SkyInsight.SetupUi.exe';
+  if not CopyFile(Source, Dest, False) then begin
+    Result := True;
+    Exit;
+  end;
+  Args := '/uninstall /parent=' + IntToStr(GetCurrentProcessId()) + ' /setup="' + ExpandConstant('{uninstallexe}') + '"';
+  if not Exec(Dest, Args, Dir, SW_SHOWNORMAL, ewNoWait, Code) then
+    MsgBox('Не удалось открыть окно удаления.', mbError, MB_OK);
+  Result := False;
 end;
 
 procedure DeinitializeUninstall;

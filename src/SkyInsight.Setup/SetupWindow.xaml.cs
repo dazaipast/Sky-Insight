@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,6 +17,7 @@ public partial class SetupWindow : Window {
     const uint Synchronize = 0x00100000;
 
     readonly SetupRequest request;
+    readonly Mutex? installing;
     const int BarCount = 56;
     const double BarStep = 3.08 / (BarCount - 1);
     static readonly Color Accent = Color.FromRgb(0x67, 0xE8, 0xC3);
@@ -33,7 +35,12 @@ public partial class SetupWindow : Window {
 
     public SetupWindow(SetupRequest request) {
         this.request = request;
+        if (request.Uninstall) installing = new Mutex(false, @"Local\SkyInsight.Installing");
         InitializeComponent();
+        if (request.Uninstall) {
+            Title = "Удаление Sky Insight";
+            CaptionTitle.Text = "Удаление Sky Insight";
+        }
         if (request.Preview) Topmost = true;
         Agreement.Text = ReadAgreement();
         NextButton.IsEnabled = false;
@@ -79,6 +86,18 @@ public partial class SetupWindow : Window {
     }
 
     void ShowTerms() {
+        if (request.Uninstall) {
+            Intro.Visibility = Visibility.Collapsed;
+            Remove.Visibility = Visibility.Visible;
+            NextButton.Content = "Удалить";
+            NextButton.IsEnabled = true;
+            if (request.Preview) {
+                var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+                wait.Tick += (_, _) => { wait.Stop(); Next_Click(this, new RoutedEventArgs()); };
+                wait.Start();
+            }
+            return;
+        }
         if (request.Preview) {
             Accept.IsChecked = true;
             Next_Click(this, new RoutedEventArgs());
@@ -108,8 +127,12 @@ public partial class SetupWindow : Window {
             Close();
             return;
         }
-        if (NextButton.Content as string == "Закрыть") {
+        if (NextButton.Content as string is "Закрыть" or "Готово") {
             Close();
+            return;
+        }
+        if (request.Uninstall) {
+            await BeginUninstall();
             return;
         }
         if (Accept.IsChecked != true || busy) return;
@@ -180,6 +203,56 @@ public partial class SetupWindow : Window {
         else Finish("Установка не завершилась (код " + code + ").", false);
     }
 
+    async Task BeginUninstall() {
+        if (busy) return;
+        if (AppAlreadyRunning()) {
+            MessageBox.Show("Sky Insight сейчас работает.\n\nЗакройте его через «Выход» в трее и повторите удаление.", "Sky Insight", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        busy = true;
+        NextButton.IsEnabled = false;
+        NextButton.Content = "Идёт удаление";
+        CancelButton.IsEnabled = false;
+        CloseButton.IsEnabled = false;
+        Intro.Visibility = Visibility.Collapsed;
+        Terms.Visibility = Visibility.Collapsed;
+        Remove.Visibility = Visibility.Collapsed;
+        Install.Visibility = Visibility.Visible;
+        Status.Text = "Удаление файлов";
+        Status.Visibility = Visibility.Visible;
+        started = DateTime.UtcNow;
+        clock.Start();
+        if (request.Preview || string.IsNullOrWhiteSpace(request.SetupPath)) {
+            await Task.Delay(request.Preview ? 9000 : 2600);
+            clock.Stop();
+            Finish(request.Preview ? "Sky Insight удалён" : "Файл удаления не передан.", request.Preview, false);
+            return;
+        }
+        int code;
+        try {
+            code = await Task.Run(() => {
+                if (request.ParentId > 0) {
+                    try { Process.GetProcessById(request.ParentId).WaitForExit(15000); }
+                    catch (ArgumentException) { }
+                }
+                var start = new ProcessStartInfo(request.SetupPath!, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SKIPUI=1") {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using var process = Process.Start(start) ?? throw new InvalidOperationException("Процесс удаления не запустился.");
+                process.WaitForExit();
+                return process.ExitCode;
+            });
+        } catch (Exception ex) {
+            clock.Stop();
+            Finish("Не удалось начать удаление. " + ex.Message, false);
+            return;
+        }
+        clock.Stop();
+        if (code == 0) Finish("Sky Insight удалён", true, false);
+        else Finish("Удаление не завершилось (код " + code + ").", false);
+    }
+
     void Tick(object? sender, EventArgs e) => SetLevel(false);
 
     void SetLevel(bool complete) {
@@ -211,8 +284,8 @@ public partial class SetupWindow : Window {
         return Color.FromRgb(Channel(from.R, to.R), Channel(from.G, to.G), Channel(from.B, to.B));
     }
 
-    void Finish(string text, bool ok) {
-        launchWhenDone = ok;
+    void Finish(string text, bool ok, bool launch = true) {
+        launchWhenDone = ok && launch;
         busy = false;
         SetLevel(true);
         Status.Text = text;
@@ -262,7 +335,10 @@ public partial class SetupWindow : Window {
 
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e) {
         if (busy) e.Cancel = true;
-        else waves.Stop();
+        else {
+            waves.Stop();
+            installing?.Dispose();
+        }
     }
 
     void LaunchApp() {
