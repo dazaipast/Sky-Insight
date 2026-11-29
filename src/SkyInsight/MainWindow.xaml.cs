@@ -146,12 +146,13 @@ public partial class MainWindow : Window
                 Reply(id,new{message="Колл-центр сохранён.",centerId=saved});return;
             }
             if(action=="directory.operator"){
-                var saved=directory.SaveOperator(root.GetProperty("operatorId").GetString()??"",root.GetProperty("centerId").GetString()??"",root.GetProperty("name").GetString()??"");
+                var saved=directory.SaveOperator(root.GetProperty("operatorId").GetString()??"",root.GetProperty("centerId").GetString()??"",root.GetProperty("name").GetString()??"",root.TryGetProperty("accountingId",out var operatorAccountingId)?operatorAccountingId.GetString():null);
                 Reply(id,new{message="Оператор сохранён.",operatorId=saved});return;
             }
+            if(action=="directory.deleteCenter"){directory.DeleteCenter(root.GetProperty("centerId").GetString()??"",root.GetProperty("confirmation").GetString()??"");Reply(id,new{message="Колл-центр и его операторы удалены из справочника. История звонков сохранена."});return;}
             if(action=="directory.archive"){directory.Archive(root.GetProperty("entityId").GetString()!,root.GetProperty("center").GetBoolean(),!root.TryGetProperty("archived",out var archived)||archived.GetBoolean());Reply(id,new{message="Состояние справочника обновлено; история звонков сохранена."});return;}
             if(action=="references.list"){Reply(id,new ReferenceStore().List());return;}
-            if(action=="references.add"){var fact=new ReferenceStore().Add(root.GetProperty("key").GetString()??"",root.GetProperty("value").GetString()??"",root.GetProperty("unit").GetString()??"",root.GetProperty("source").GetString()??"",root.GetProperty("effectiveFrom").GetString()??"",root.GetProperty("effectiveUntil").GetString()??"");Reply(id,new{message="Новая версия справочного значения сохранена.",fact});return;}
+            if(action=="references.add"){var fact=new ReferenceStore().Add(root.GetProperty("key").GetString()??"",root.GetProperty("value").GetString()??"",root.GetProperty("unit").GetString()??"",root.GetProperty("source").GetString()??"",root.TryGetProperty("effectiveFrom",out var factFrom)?factFrom.GetString()??"":DateTime.Today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),root.TryGetProperty("effectiveUntil",out var factUntil)?factUntil.GetString()??"":"");Reply(id,new{message="Новая версия справочного значения сохранена.",fact});return;}
             if(action=="references.archive"){new ReferenceStore().Archive(root.GetProperty("factId").GetString()!);Reply(id,new{message="Версия архивирована; снимки в истории сохранены."});return;}
             if(action=="regulations.list"){Reply(id,regulations.List());return;}
             if(action=="regulations.archive"){regulations.Archive(root.GetProperty("regulationId").GetString()!);Reply(id,new{message="Регламент архивирован. Старые результаты сохранены."});return;}
@@ -183,7 +184,9 @@ public partial class MainWindow : Window
             if(action=="jobs.page"){var raw=root.GetRawText();Reply(id,await System.Threading.Tasks.Task.Run(()=>{using var copy=JsonDocument.Parse(raw);return jobs.Page(copy.RootElement);}));return;}
             if(action=="jobs.get"){var jobId=root.GetProperty("jobId").GetString();Reply(id,await System.Threading.Tasks.Task.Run(()=>jobs.Get(jobId)));return;}
             if(action=="jobs.submit"){
-                Reply(id,await jobs.SubmitAsync(root,connections,message=>Dispatcher.Invoke(()=>Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new Dictionary<string,string>{{"event","jobs.import"},{"id",id??""},{"message",message}}))),prompt=>Dispatcher.Invoke(()=>System.Windows.MessageBox.Show(prompt,"Sky Insight",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes)));
+                var supplied=e.AdditionalObjects?.OfType<CoreWebView2File>().Select(file=>file.Path).ToArray();
+
+                Reply(id,await jobs.SubmitAsync(root,connections,message=>Dispatcher.Invoke(()=>Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new Dictionary<string,string>{{"event","jobs.import"},{"id",id??""},{"message",message}}))),prompt=>Dispatcher.Invoke(()=>System.Windows.MessageBox.Show(prompt,"Sky Insight",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes),supplied is {Length:>0}?supplied:null));
                 return;
             }
             if(action=="jobs.retry"){jobs.Retry(root.GetProperty("jobId").GetString()!,connections);Reply(id,new{message="Повтор поставлен в очередь."});return;}

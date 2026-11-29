@@ -18,8 +18,6 @@ public partial class TrayFlyout : Window
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(9) };
     private bool exiting;
     private bool armed;
-    private bool sticky;
-    private DateTime shownAt;
 
     public TrayFlyout(Action open, Func<Task> exit, Func<int> active)
     {
@@ -30,7 +28,7 @@ public partial class TrayFlyout : Window
         Mark.Source = AppMark();
         dismiss.Tick += (_, _) => { dismiss.Stop(); Hide(); };
         Activated += (_, _) => armed = true;
-        Deactivated += (_, _) => { if (sticky || exiting || !armed || (DateTime.UtcNow - shownAt).TotalMilliseconds < 500) return; armed = false; Hide(); };
+        Deactivated += (_, _) => { if (exiting || !armed) return; armed = false; Hide(); };
         PreviewKeyDown += (_, args) => { if (args.Key == Key.Escape) { Hide(); args.Handled = true; } };
         MouseEnter += (_, _) => dismiss.Stop();
         MouseLeave += (_, _) => { if (Explain.IsVisible) dismiss.Start(); };
@@ -49,17 +47,16 @@ public partial class TrayFlyout : Window
     {
         dismiss.Stop();
         Explain.Visibility = explain ? Visibility.Visible : Visibility.Collapsed;
-        Status.Margin = new Thickness(0, explain ? 8 : 12, 0, 16);
+        Status.Margin = new Thickness(0);
         Refresh();
         Opacity = 0;
         armed = false;
-        sticky = explain;
-        shownAt = DateTime.UtcNow;
-        ShowActivated = !explain;
+        ShowActivated = true;
         Show();
         UpdateLayout();
         MoveTo(pixel);
         Activate();
+        armed = true;
         if (!explain) OpenButton.Focus();
         BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
         if (explain) dismiss.Start();
@@ -68,7 +65,7 @@ public partial class TrayFlyout : Window
     public void Refresh()
     {
         int count; try { count = active(); } catch { Status.Text = "Состояние очереди недоступно."; return; }
-        Status.Text = count == 0 ? "Очередь пуста." : "В работе " + count + " " + Word(count) + ".";
+        Status.Text = count == 0 ? "Нет активных задач" : "В работе " + count + " " + Word(count) + ".";
     }
 
     static string Word(int count)

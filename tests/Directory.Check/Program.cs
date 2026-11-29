@@ -41,4 +41,20 @@ using(var data=JsonDocument.Parse("""[{"title":"Legacy","address":"Address","mem
 }
 Console.WriteLine("Legacy migration: all-or-nothing and duplicate prevention OK");
 Console.WriteLine("SQLite directory: create/edit/reload/archive/restore and inactive-parent guard OK");
+
+
+var idCenter=store.SaveCenter("","ID test","Address");
+var idMember=store.SaveOperator("",idCenter,"Operator"," OP-1042 ");
+if(new DirectoryStore().Operators().Single(o=>o.id==idMember).accountingId!="OP-1042")throw new Exception("Accounting ID persistence failed");
+store.SaveOperator(idMember,idCenter,"Renamed");
+if(store.Operators().Single(o=>o.id==idMember).accountingId!="OP-1042")throw new Exception("Accounting ID lost during move/update");
+store.SaveOperator(idMember,idCenter,"Renamed","");
+if(store.Operators().Single(o=>o.id==idMember).accountingId!="")throw new Exception("Accounting ID clear failed");
+Console.WriteLine("Optional accounting ID: save, reload, preserve and clear OK");
+
+try{store.DeleteCenter(idCenter,"wrong");throw new Exception("Deletion accepted wrong confirmation");}catch(InvalidOperationException){}
+if(!store.Centers().Any(c=>c.id==idCenter))throw new Exception("Center removed without confirmation");
+store.DeleteCenter(idCenter,"ID test");
+if(store.Centers().Any(c=>c.id==idCenter)||store.Operators().Any(o=>o.centerId==idCenter))throw new Exception("Delete center cascade failed");
+Console.WriteLine("Center deletion: exact confirmation and operator cascade OK");
 public static class JobStore{public static string DataDirectory="";}

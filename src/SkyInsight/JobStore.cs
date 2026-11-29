@@ -148,6 +148,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             if(person.Length>0&&jobPerson!=person)continue;
             if(topic.Length>0&&jobTopic!=topic)continue;
             if(violation&&!Violation(analysisRoot,reviewRoot))continue;
+            if(bucket is "queued" or "transcribing" or "analyzing" or "needs-analysis"){if(job.state!=bucket)continue;}
             if(bucket=="ready"&&job.state!="ready")continue;
             if(bucket=="listen"&&job.state is not ("queued" or "transcribing" or "analyzing"))continue;
             if(bucket=="errors"&&job.state is not ("error" or "cancelled" or "interrupted"))continue;
@@ -252,8 +253,9 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         Save(job);
         return id;
     }
-    public async Task<ImportResult> SubmitAsync(JsonElement input,Connections connections,Action<string>? progress,Func<string,bool> confirmDuplicate){
+    public async Task<ImportResult> SubmitAsync(JsonElement input,Connections connections,Action<string>? progress,Func<string,bool> confirmDuplicate,IReadOnlyList<string>? suppliedFiles=null){
         PrepareImport(input,connections);
+        if(suppliedFiles!=null){var accepted=await AcceptFiles(input,connections,suppliedFiles,confirmDuplicate,progress);if(accepted.queued>0)_=Run(connections);return accepted;}
         var picker=new Microsoft.Win32.OpenFileDialog{Filter="Аудиозаписи|*.mp3;*.wav;*.m4a;*.ogg;*.flac",Multiselect=true};
         if(picker.ShowDialog()!=true)return new ImportResult("Выбор файлов отменён.",0,true);
         var result=await AcceptFiles(input,connections,picker.FileNames,confirmDuplicate,progress);

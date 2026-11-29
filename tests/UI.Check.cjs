@@ -9,3 +9,7 @@ assert.equal(scope.reviewDraft().outcome,'Клиент ушёл');
 assert.equal(scope.reviewDraft().wanted,true);
 scope.detailPanel.querySelector=()=>null;assert.equal(scope.reviewDraft(),null);
 console.log('UI: recording coverage form does not intercept outcome draft; absent review is safe OK');
+
+assert.match(code,/if\(native\)\{refresh\(\)\.catch/, 'Saved connections must load at startup independently of retention UI');
+assert.match(code,/if\(id==='settings'\)refresh\(\)\.catch/, 'Settings must reload saved connections');
+console.log('UI: saved connections load on startup and settings navigation OK');

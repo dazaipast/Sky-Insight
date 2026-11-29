@@ -3,59 +3,39 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="Sky Insight" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
  ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" SizeToContent="WidthAndHeight"
- UseLayoutRounding="True" FontFamily="Segoe UI Variable Text, Segoe UI" TextOptions.TextFormattingMode="Display">
- <Border Padding="16" Background="Transparent">
-  <Border x:Name="Card" Width="280" Padding="18" Background="#27282B" CornerRadius="16" BorderBrush="#2EFFFFFF" BorderThickness="1">
-   <Border.Effect>
-    <DropShadowEffect BlurRadius="28" ShadowDepth="10" Direction="270" Opacity="0.42" Color="#000000"/>
-   </Border.Effect>
+ UseLayoutRounding="True" FontFamily="Segoe UI" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="MinHeight" Value="38"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="13"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12,8">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="#67E8C3"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="#67E8C3"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="Opacity" Value="0.8"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Plate" Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Border Padding="10" Background="Transparent">
+  <Border x:Name="Card" Width="304" Padding="20" Background="#27282B" CornerRadius="16" BorderBrush="#44474C" BorderThickness="1">
    <StackPanel>
-    <StackPanel Orientation="Horizontal">
-     <Image x:Name="Mark" Width="22" Height="22" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-     <TextBlock Text="Sky Insight" VerticalAlignment="Center" Foreground="#FFFFFF" FontSize="16" FontWeight="SemiBold"/>
-    </StackPanel>
-    <TextBlock x:Name="Explain" Margin="0,12,0,0" Foreground="#E6E6E8" FontSize="13" LineHeight="20" TextWrapping="Wrap" Text="Программа остаётся в трее. Чтобы закрыть её, нажмите «Выход»."/>
-    <TextBlock x:Name="Status" Margin="0,8,0,16" Foreground="#E6E6E8" FontSize="13" LineHeight="20" TextWrapping="Wrap"/>
-    <Button x:Name="OpenButton" Content="Открыть" MinHeight="40" Margin="0,4,0,0" Foreground="#202124" Background="#5EEAD4" BorderThickness="0" Cursor="Hand" FontWeight="SemiBold"/>
-    <Button x:Name="ExitButton" Content="Выход" MinHeight="40" Margin="0,8,0,0" Foreground="#FFFFFF" Background="Transparent" BorderBrush="#3DFFFFFF" BorderThickness="1" Cursor="Hand"/>
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Width="36" Height="36" CornerRadius="10" Background="#313539" Margin="0,0,12,0"><Image x:Name="Mark" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality"/></Border>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="Sky Insight" Foreground="#FFFFFF" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="Работает в фоне" Foreground="#AAB1BB" FontSize="11" Margin="0,2,0,0"/></StackPanel>
+    </Grid>
+    <TextBlock x:Name="Explain" Margin="0,14,0,0" Foreground="#AAB1BB" FontSize="12" LineHeight="18" TextWrapping="Wrap" Text="Обработка продолжится после сворачивания окна."/>
+    <Border Margin="0,16,0,16" Padding="12" Background="#313337" CornerRadius="10">
+     <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Fill="#67E8C3" Margin="0,0,9,0"/><TextBlock x:Name="Status" Foreground="#E9EDF2" FontSize="12" TextWrapping="Wrap" MaxWidth="218"/></StackPanel>
+    </Border>
+    <Button x:Name="OpenButton" Foreground="#202124" Background="#67E8C3" BorderBrush="#67E8C3" FontWeight="SemiBold">
+     <StackPanel Orientation="Horizontal"><TextBlock Text="Открыть приложение" VerticalAlignment="Center"/></StackPanel>
+    </Button>
+    <Button x:Name="ExitButton" Margin="0,8,0,0" Foreground="#C1C8D2" Background="Transparent" BorderBrush="#44474C" Content="Выход из программы"/>
    </StackPanel>
   </Border>
  </Border>
- <Window.Resources>
-  <Style TargetType="Button">
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="Button">
-      <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10">
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-      </Border>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True">
-        <Setter TargetName="Plate" Property="Opacity" Value="0.82"/>
-       </Trigger>
-       <Trigger Property="IsPressed" Value="True">
-        <Setter TargetName="Plate" Property="Opacity" Value="0.7"/>
-       </Trigger>
-       <Trigger Property="IsEnabled" Value="False">
-        <Setter TargetName="Plate" Property="Opacity" Value="0.45"/>
-       </Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-   <Setter Property="FocusVisualStyle">
-    <Setter.Value>
-     <Style>
-      <Setter Property="Control.Template">
-       <Setter.Value>
-        <ControlTemplate>
-         <Rectangle Margin="-4" Stroke="#5EEAD4" StrokeThickness="2" RadiusX="12" RadiusY="12" SnapsToDevicePixels="True"/>
-        </ControlTemplate>
-       </Setter.Value>
-      </Setter>
-     </Style>
-    </Setter.Value>
-   </Setter>
-  </Style>
- </Window.Resources>
 </Window>

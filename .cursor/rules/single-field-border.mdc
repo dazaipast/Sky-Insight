@@ -1,0 +1,6 @@
+---
+description: Use one animated border per UI field; prevent duplicate focus rings
+alwaysApply: true
+---
+
+Follow the UI single-border rule in AGENTS.md for all interface changes. Animate the existing border, never add an extra outline or shadow. For wrapped inputs draw the border on the wrapper only. Preserve keyboard focus visibility and reduced-motion support.
