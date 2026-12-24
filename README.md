@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dazaipast/Sky-Insight/releases/download/v0.2.8/SkyInsight-0.2.8-Setup.exe"><img src="design/modern/assets/readme-download.png" alt="Скачать для Windows" width="260"></a><br>
-  <sub>Установщик 0.2.8 · компьютер сотрудника · без прав администратора</sub>
+  <a href="https://github.com/dazaipast/Sky-Insight/releases/download/v0.2.9/SkyInsight-0.2.9-Setup.exe"><img src="design/modern/assets/readme-download.png" alt="Скачать для Windows" width="260"></a><br>
+  <sub>Установщик 0.2.9 · компьютер сотрудника · без прав администратора</sub>
 </p>
 
 ## Зачем она нужна
