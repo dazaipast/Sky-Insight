@@ -101,7 +101,7 @@ public sealed class Connections
             if(action=="connections.check"){
                 if(!old.enabled)throw new InvalidOperationException("Сначала включите подключение.");
                 if(old.kind=="audio")throw new InvalidOperationException("Проверка аудио выполняется на выбранном учебном файле через «Проверить на файле». Файл будет отправлен выбранному сервису.");
-                const string sample="Это синтетический тест. Оператор: Добрый день, компания Север, меня зовут Анна. Клиент: Спасибо, я согласен.";
+                const string sample="Оператор: Добрый день, компания Север, меня зовут Анна.\nКлиент: Спасибо, я согласен.\nОператор: Спасибо, до свидания.\nКлиент: До свидания.";
                 var reply=await Analyze(old,sample,"Оператор должен представиться.");
                 if(string.IsNullOrWhiteSpace(reply))throw new InvalidOperationException("Модель вернула пустой результат.");
                 var jobId=RememberCheck?.Invoke(old with{secret=""},"Пробный анализ · "+old.model,sample,reply,null);
@@ -201,6 +201,7 @@ public sealed class Connections
             }
         }
     }
+    private static bool IsTokenlavka(Connection c)=>c.provider=="compatible"&&new Uri(c.endpoint).Host.Equals("tokenlavka.com",StringComparison.OrdinalIgnoreCase);
     public static async Task<string> Analyze(Connection c,string transcript,string regulation,CancellationToken cancellationToken=default,string segments="[]",RecordingCoverage? coverage=null,string references="[]",string textRoleMarkup="",Action<string>? roleMarkupSaved=null,string roleReview="")
     {
         RequestToken.Value=cancellationToken;cancellationToken.ThrowIfCancellationRequested();OAuthSource=c.auth=="oauth"?c:null;ValidateEndpoint(c);if(c.provider=="gigaam")throw new InvalidOperationException("GigaAM API только распознаёт. Отчёт выбирается отдельным подключением.");c=await ResolveOAuth(c);using var client=Client(c);
@@ -219,13 +220,17 @@ public sealed class Connections
             _=TextRoleMarkup.Read(textRoleMarkup,transcript);
         }
         var instruction=(c.idAnalysis?IdAnalysisContract.Instruction:AnalysisContract.Instruction)+"\n"+CallClassification.Rules;
-        var prompt=c.idAnalysis?JsonSerializer.Serialize(new{classificationCatalog=CallClassification.Catalog(),requirements=IdAnalysisContract.Requirements(regulation),utterances=useTextRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript,segments,roleReview),references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage}):JsonSerializer.Serialize(new{classificationCatalog=CallClassification.Catalog(),transcript,utterances=useTextRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript,segments,roleReview),regulation,references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage});
+        var promptOptions=new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+        var catalogue=new{clientStatuses=CallClassification.ClientStatuses,operatorFlags=CallClassification.OperatorFlags};
+        var prompt=c.idAnalysis?JsonSerializer.Serialize(new{classificationCatalog=catalogue,requirements=IdAnalysisContract.Requirements(regulation),utterances=useTextRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript,segments,roleReview),references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage},promptOptions):JsonSerializer.Serialize(new{classificationCatalog=catalogue,transcript,utterances=useTextRoles?TextRoleMarkup.Read(textRoleMarkup,transcript):(object)AnalysisContract.Utterances(transcript,segments,roleReview),regulation,references=JsonSerializer.Deserialize<JsonElement>(references),recordingCoverage=coverage},promptOptions);
         JsonDocument result;
         if(c.provider=="anthropic")result=await Send(client,c,"messages",JsonContent.Create(new{model=c.model,max_tokens=8192,system=instruction,messages=new[]{new{role="user",content=prompt}}}));
         else if(c.provider=="gemini")result=await Send(client,c,"models/"+Uri.EscapeDataString(c.model)+":generateContent",JsonContent.Create(new{systemInstruction=new{parts=new[]{new{text=instruction}}},contents=new[]{new{parts=new[]{new{text=prompt}}}},generationConfig=new{responseMimeType="application/json"}}));
-        else if(c.idAnalysis)result=await Send(client,c,"chat/completions",JsonContent.Create(new{response_format=new{type="json_schema",json_schema=new{name="sky_insight_analysis",strict=true,schema=IdAnalysisContract.Schema(regulation)}},model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}}));
+        else if(c.idAnalysis)result=await Send(client,c,"chat/completions",JsonContent.Create(new{max_tokens=IsTokenlavka(c)?16384:(int?)null,response_format=new{type="json_schema",json_schema=new{name="sky_insight_analysis",strict=true,schema=IdAnalysisContract.Schema(regulation)}},model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}},options:new JsonSerializerOptions{DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull}));
         else result=await Send(client,c,"chat/completions",JsonContent.Create(new{model=c.provider=="yandex"&&!c.model.StartsWith("gpt://")?"gpt://"+c.folder+"/"+c.model:c.model,messages=new[]{new{role="system",content=instruction},new{role="user",content=prompt}}}));
         using(result){
+            if(result.RootElement.TryGetProperty("choices",out var choices)&&choices.GetArrayLength()>0&&choices[0].TryGetProperty("finish_reason",out var finish)&&finish.ValueKind==JsonValueKind.String&&finish.GetString()=="length")
+                throw new InvalidOperationException("Модель достигла лимита длины ответа. Выберите модель с большим лимитом или отдельный раздел регламента и повторите анализ сохранённой расшифровки.");
             string text=c.provider=="anthropic"?string.Join("\n",result.RootElement.GetProperty("content").EnumerateArray().Where(x=>x.TryGetProperty("text",out _)).Select(x=>x.GetProperty("text").GetString())):
                 c.provider=="gemini"?string.Join("\n",result.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts").EnumerateArray().Select(x=>x.GetProperty("text").GetString())):
                 result.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()??"";
