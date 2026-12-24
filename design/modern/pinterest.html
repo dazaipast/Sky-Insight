@@ -1074,7 +1074,7 @@ setTimeout(()=>document.getElementById('startup')?.remove(),5200);
   function renderStats(){
     const previousCharts=captureCharts();
     const valid=!!from.value && !!to.value && from.value<=to.value;
-    document.getElementById("period-error").hidden=valid;
+    const periodError=document.getElementById("period-error");if(periodError)periodError.hidden=valid;
     const period=valid?statsRecords.filter(r=>r.date>=from.value&&r.date<=to.value):[];
     document.querySelectorAll("[data-person-count]").forEach(el=>el.textContent=period.filter(r=>el.dataset.personCount==="all"||r.id===el.dataset.personCount).length);
     document.querySelectorAll("[data-person]").forEach(el=>el.setAttribute("aria-current",String(el.dataset.person==='all'?statsPeople.size===0:statsPeople.has(el.dataset.person))));
