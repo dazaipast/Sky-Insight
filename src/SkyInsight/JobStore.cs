@@ -285,7 +285,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         var person=member.name;var regulation=document.text;
         var root=Path.GetPathRoot(Path.GetFullPath(AudioDirectory));
         return await Task.Run(async()=>{
-            var referenceSnapshot=JsonSerializer.Serialize(new ReferenceStore().ForDate(callDate));
+            var referenceSnapshot=JsonSerializer.Serialize(new ReferenceStore().Snapshot(callDate,document.id));
             RememberHashes();
             var known=KnownHashes();
             var planned=new List<(string source,string hash,double duration)>();
@@ -388,7 +388,14 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
                     if(!CredentialCompatible(job.dialog,d))throw new InvalidOperationException("Конфигурация анализа изменилась во время распознавания. Новый ключ не отправлен по старому адресу.");
                     AccessPolicy.DemandProcessing(job.dialog.provider,job.dialog.endpoint);
                     job=job with {state="analyzing"};Save(job);
-                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret,textRoles=job.dialog.textRoles&&string.IsNullOrEmpty(job.transcriptReview)},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,job.references,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);},roleReview:job.transcriptReview);
+                    var promptReferences = ReferenceStore.ForPrompt(job.references, job.transcript, job.regulation);
+                    var analysis=await Connections.Analyze(job.dialog with {secret=d.secret,textRoles=job.dialog.textRoles&&string.IsNullOrEmpty(job.transcriptReview)},job.transcript,job.regulation,cancellation.Token,job.segments,job.recordingCoverage,promptReferences,job.textRoleMarkup,markup=>{job=job with{textRoleMarkup=markup};Save(job);},roleReview:job.transcriptReview);
+                    if (promptReferences != job.references)
+                    {
+                        var report = System.Text.Json.Nodes.JsonNode.Parse(analysis)!.AsObject();
+                        report["warnings"]!.AsArray().Add("Большой справочник. Для анализа отобраны строки по совпадениям с текстом разговора и регламента. Часть значений могла не попасть в проверку.");
+                        analysis = report.ToJsonString();
+                    }
                     job=job with {state="ready",analysis=analysis,error=""};Save(job);
                 }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){
                     Save(job with{state=stopping?"interrupted":"cancelled",error="Локальное ожидание остановлено. Удалённая задача не отменена и могла продолжиться; ID сохранён, если был получен. Повтор платного запроса — только вручную."});
@@ -491,7 +498,7 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
             RegulationStore.ValidateCallDate(rules,job.callDate);
             job=job with{regulationId=rules.id,regulation=rules.text,regulationName=rules.name,regulationVersion=rules.version,regulationHash=rules.hash,regulationFrom=rules.effectiveFrom,regulationUntil=rules.effectiveUntil};
         }
-        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},references=JsonSerializer.Serialize(new ReferenceStore().ForDate(job.callDate)),phase="full"});_=Run(connections);
+        Save(job with{state="queued",analysis="",review="",error="",dialog=dialog with{secret=""},references=JsonSerializer.Serialize(new ReferenceStore().Snapshot(job.callDate.Length>0?job.callDate:job.created,job.regulationId)),phase="full"});_=Run(connections);
     }
     public object Export(){
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="JSON с результатами|*.json",FileName="SkyInsight-results.json"};
@@ -502,6 +509,83 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         File.WriteAllText(picker.FileName,JsonSerializer.Serialize(rows,new JsonSerializerOptions{WriteIndented=true}));
         RecordActivity("JSON",null,null);
         return new{message=all.Count==rows.Count?"Результаты экспортированы.":$"Результаты экспортированы. Незавершённые и пробные не включены: {all.Count-rows.Count}."};
+    }
+
+    public record ExportItem(string id, string version, string person, string title, string date,
+        double duration, string outcome, IReadOnlyList<JobOperatorTag> tags, bool previous);
+
+    public List<ExportItem> ExportItems(Dictionary<string,string>? history = null)
+    {
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            CREATE INDEX IF NOT EXISTS versions_job_position ON versions(jobId,id);
+            WITH candidates AS (
+                SELECT j.id, j.rowid AS position, v.id AS version, coalesce(v.payload,j.payload) AS data,
+                       json_extract(j.payload,'$.duration') AS duration, json_extract(j.payload,'$.state') AS state
+                FROM jobs j LEFT JOIN versions v ON v.jobId=j.id AND v.id=(
+                    SELECT max(id) FROM versions WHERE jobId=j.id AND
+                    ($history IS NULL OR id=(SELECT value FROM json_each($history) WHERE key=j.id)))
+                WHERE coalesce(json_extract(j.payload,'$.trial'),0)=0
+                AND ($history IS NULL OR j.id IN (SELECT key FROM json_each($history)))
+            )
+            SELECT id,CAST(version AS TEXT),json_extract(data,'$.person'),json_extract(data,'$.title'),
+                json_extract(data,'$.callDate'),json_extract(data,'$.created'),duration,
+                json_extract(data,'$.analysis'),json_extract(data,'$.review'),state
+            FROM candidates
+            WHERE version IS NOT NULL OR ($history IS NULL AND state='ready' AND length(json_extract(data,'$.analysis'))>0)
+            ORDER BY position DESC
+            """;
+        cmd.Parameters.AddWithValue("$history", history is { Count: > 0 } ? JsonSerializer.Serialize(history) : DBNull.Value);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<ExportItem>();
+        while (reader.Read())
+        {
+            using var analysis = ParseJson(ReadText(reader, 7));
+            using var review = ParseJson(ReadText(reader, 8));
+            var outcome = FirstText(review.RootElement, "outcome") ?? FirstText(analysis.RootElement, "clientStatus")
+                ?? FirstText(analysis.RootElement, "outcome") ?? "Не определён";
+            rows.Add(new ExportItem(ReadText(reader, 0), ReadText(reader, 1), ReadText(reader, 2), ReadText(reader, 3),
+                Day(ReadText(reader, 4), ReadText(reader, 5)), ReadNumber(reader, 6), outcome,
+                OperatorTags(analysis.RootElement), ReadText(reader, 9) != "ready"));
+        }
+        return rows;
+    }
+
+    public static object ExportPage(List<ExportItem> rows, JsonElement query)
+    {
+        const int size = 50;
+        HashSet<string> Values(string key) => query.TryGetProperty(key, out var value)
+            ? value.Deserialize<HashSet<string>>() ?? new() : new();
+        var people = Values("people");
+        var tags = Values("tags");
+        var selected = Values("selected");
+        var onlySelected = query.TryGetProperty("onlySelected", out var only) && only.GetBoolean();
+        var search = Text(query, "search").Trim();
+        var from = Text(query, "from");
+        var to = Text(query, "to");
+        var outcome = Text(query, "outcome");
+        var filtered = rows.Where(row => onlySelected ? selected.Contains(row.id) :
+            (from == "" || string.CompareOrdinal(row.date, from) >= 0) &&
+            (to == "" || string.CompareOrdinal(row.date, to) <= 0) &&
+            (outcome == "" || row.outcome == outcome) &&
+            (people.Count == 0 || people.Contains(row.person)) &&
+            (tags.Count == 0 || row.tags.Any(t => tags.Contains(t.code))) &&
+            (row.person.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+             row.title.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
+        var pages = Math.Max(1, (filtered.Count + size - 1) / size);
+        var page = Math.Clamp(query.TryGetProperty("page", out var number) ? number.GetInt32() : 1, 1, pages);
+        bool all = query.TryGetProperty("all", out var flag) && flag.GetBoolean();
+        return new {
+            page, pages, total = filtered.Count, matched = filtered.Count(r => selected.Contains(r.id)),
+            items = filtered.Skip((page - 1) * size).Take(size),
+            ids = all ? filtered.Select(r => r.id) : null,
+            choices = query.TryGetProperty("start", out var start) && start.GetBoolean() ? new {
+                people = rows.Select(r => r.person).Distinct().Order(),
+                outcomes = rows.Select(r => r.outcome).Distinct().Order(),
+                tags = rows.SelectMany(r => r.tags).DistinctBy(t => t.code).OrderBy(t => t.label)
+            } : null
+        };
     }
 
     int lastReportSkipped;
@@ -528,15 +612,18 @@ INSERT OR IGNORE INTO job_list_dirty SELECT id FROM jobs WHERE NOT EXISTS(SELECT
         if(jobs.Count>0&&result.Count==0)throw new InvalidOperationException("Нет завершённых звонков для отчёта. Пробные и незавершённые записи не выгружаются.");
         transaction.Commit();return result;
     }
-    public async Task<object> ExportXlsx(string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default){
+    public string? LastWorkbook { get; private set; }
+
+    public async Task<object> ExportXlsx(string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default, HashSet<string>? sections=null){
         if(ids!=null&&ids.Length==0)throw new InvalidOperationException("Нет выбранных звонков.");
         var picker=new Microsoft.Win32.SaveFileDialog{Filter="Excel|*.xlsx",FileName="SkyInsight-results.xlsx"};
         if(picker.ShowDialog()!=true)return new{cancelled=true};
         var file=picker.FileName;
-        var count=await Task.Run(()=>{var rows=ReportRows(ids,versions,token);ReportWriter.Write(file,rows,token);return rows.Count;},token);
+        var count=await Task.Run(()=>{var rows=ReportRows(ids,versions,token);ReportWriter.Write(file,rows,token,sections);return rows.Count;},token);
+        LastWorkbook = file;
         RecordActivity("Excel",ids is {Length:1}?ids[0]:null,null);
         var note=lastReportSkipped>0?$" Незавершённые и пробные не включены: {lastReportSkipped}.":"";
-        return new{message=(RecordExport("XLSX",count)?"Отчёт XLSX сохранён.":"Отчёт XLSX сохранён, но журнал экспорта недоступен.")+note};
+        return new{count, name=Path.GetFileName(file), message=(RecordExport("XLSX",count)?"Отчёт XLSX сохранён.":"Отчёт XLSX сохранён, но журнал экспорта недоступен.")+note};
     }
     internal void WriteXlsx(string fileName,string[]? ids=null,Dictionary<string,string>? versions=null,CancellationToken token=default)=>ReportWriter.Write(fileName,ReportRows(ids,versions,token),token);
 

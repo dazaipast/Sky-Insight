@@ -25,6 +25,38 @@ var centerId=directory.SaveCenter("","Synthetic center","Synthetic address");
 var operatorId=directory.SaveOperator("",centerId,"Synthetic operator");
 var regulationFile=Path.Combine(folder,"regulation.txt");File.WriteAllText(regulationFile,"Operator must introduce themselves.");
 var regulationStore=new RegulationStore();var regulation=regulationStore.Import(regulationFile,"Synthetic rules");
+var books = new ReferenceStore();
+var priceFile = Path.Combine(folder, "prices.xlsx");
+using (var workbook = new ClosedXML.Excel.XLWorkbook())
+{
+    var sheet = workbook.AddWorksheet("Prices");
+    sheet.Cell("A1").Value = "Название";
+    sheet.Cell("B1").Value = "Цена";
+    sheet.Cell("A3").Value = "Доставка";
+    sheet.Cell("B3").Value = 120;
+    workbook.SaveAs(priceFile);
+}
+var parsedBook = JsonSerializer.SerializeToElement(BookFile.Read(priceFile));
+var price = parsedBook.GetProperty("rows")[0];
+if (price.GetProperty("line").GetInt32() != 3 || price.GetProperty("cells")[1].GetString() != "120")
+    throw new Exception("XLSX row reference lost");
+var delivery = new BookRow(3, "Доставка", "120", "руб.", "", "A", "");
+var firstBook = books.Publish(new BookVersion("", "Prices", 0, "2026-01-01", "prices.xlsx",
+    ["Название", "Цена"], [delivery], "", ""));
+books.Link(regulation.id, [firstBook.id]);
+var updatedBook = books.Publish(firstBook with { date = "2026-02-01", rows = [delivery with { value = "150" }] });
+if (books.Snapshot("2026-01-31", regulation.id).Single().value != "120" ||
+    books.Snapshot("2026-02-01", regulation.id).Single().value != "150" ||
+    books.Snapshot("2026-02-01", "unlinked").Count != 0)
+    throw new Exception("Incorrect regulation or effective date");
+try { books.Publish(firstBook); throw new Exception("Stale revision accepted"); }
+catch (InvalidOperationException) { }
+var restoredBook = books.Publish(updatedBook with { rows = books.Version(firstBook.id, 1).rows });
+var restoredFact = books.Snapshot("2026-02-01", regulation.id).Single();
+if (restoredBook.version != 3 || restoredFact.value != "120" || !restoredFact.source.Contains("v3 · prices.xlsx · строка 3"))
+    throw new Exception("Incorrect restored source");
+books.Link(regulation.id, []);
+Console.WriteLine("Reference books: XLSX, bindings, versions, stale writes and rollback OK");
 using var input=JsonDocument.Parse(JsonSerializer.Serialize(new{audio="audio",dialog="dialog",operatorId,regulationId=regulation.id,basis="Synthetic basis"}));
 var prepared=store.PrepareImport(input.RootElement,vault);
 if(prepared.member.id!=operatorId||prepared.document.hash!=regulation.hash)throw new Exception("Import selection mismatch");
@@ -77,11 +109,23 @@ if(latestReport.job.review.Length==0||latestReport.job.duration!=72)throw new Ex
 using(var versions=JsonDocument.Parse(JsonSerializer.Serialize(store.Versions("test")))){
  var oldest=versions.RootElement.EnumerateArray().Last().GetProperty("versionId").GetString()!;
  var historical=store.ReportRows(new[]{"test"},new(){{"test",oldest}}).Single();
+ if (store.ExportItems(new() { ["test"] = oldest }).Single().version != oldest)
+     throw new Exception("Export preview ignored historical version");
  if(historical.job.review.Length>0||historical.versionId!=oldest)throw new Exception("Historical report overwritten by current review");
 }
 if(store.ReportRows(Array.Empty<string>()).Count!=0)throw new Exception("Empty selection exported all jobs");
 Console.WriteLine("Report selection: latest completed, immutable historical and empty filter OK");
 var xlsx=Path.Combine(folder,"results.xlsx");
+var exportItem = store.ExportItems().Single();
+if (exportItem.version != latestReport.versionId) throw new Exception("Export preview version mismatch");
+var customFile = Path.Combine(folder, "custom.xlsx");
+ReportWriter.Write(customFile, [latestReport], sections: new() { "calls", "transcript" });
+using (var custom = new ClosedXML.Excel.XLWorkbook(customFile))
+{
+    if (custom.Worksheets.Count != 4 || custom.Worksheet("Расшифровки").Cell(2,5).GetString() != latestReport.job.transcript ||
+        custom.Worksheet("Обзор").Row(1).CellsUsed().Any(c => c.GetString() == "Статус клиента"))
+        throw new Exception("Unexpected export sections");
+}
 try{store.WriteXlsx(xlsx);Console.WriteLine("XLSX fixture: "+xlsx);}
 catch(UnauthorizedAccessException ex){Console.WriteLine("XLSX export not written: ClosedXML cannot read a Windows font folder ("+ex.Message+").");}
 var backup=store.Backup();

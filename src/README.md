@@ -6,7 +6,7 @@
 
 ## Запуск
 
-Запустить SkyInsight-0.2.8-Setup.exe: установка для текущего пользователя, .NET и полный установщик WebView2 включены. После установки запустить ярлык Sky Insight.
+Запустить SkyInsight-0.2.10-Setup.exe: установка для текущего пользователя, .NET и полный установщик WebView2 включены. После установки запустить ярлык Sky Insight.
 Альтернатива: распаковать ZIP целиком и запустить SkyInsight.exe; папка Web должна находиться рядом, WebView2 Runtime должен быть установлен отдельно.
 Закрытие окна сворачивает приложение в трей; завершение — «Выход» в трее.
 
@@ -27,14 +27,14 @@ LocalAppData/SkyInsight: connections.dat и credentials.dat (DPAPI), skyinsight.
 
 ## Сборка
 
-dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/SkyInsight-0.2.8
+dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/SkyInsight-0.2.10
 
 Установщик для текущего пользователя собирается отдельно. Внутри .NET, а WebView2 ставится только если его ещё нет. Нужен Inno Setup 6.
 
 dotnet publish src/SkyInsight/SkyInsight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o release/publish
 ISCC installer/SkyInsight.iss
 
-Готовый файл: release/SkyInsight-0.2.8-Setup.exe
+Готовый файл: release/SkyInsight-0.2.10-Setup.exe
 
 ## Проверки
 
@@ -64,9 +64,9 @@ dotnet run --project tests/Instance.Check -c Release
 
 Установка и удаление требуют завершения приложения через трей. Обновление сохраняет данные и ключи. Перед изменением БД при запуске новой версии создаётся согласованный снимок в Backups; он содержит только БД, оригиналы сохраняйте полным резервным ZIP. Удаление программы не удаляет LocalAppData/SkyInsight и общий WebView2.
 
-## Разработка 0.2.9
+## Разработка 0.2.10
 
-Ветка разработки содержит изменения после поставки 0.2.8; готовый установщик 0.2.9 ещё не принят. Перед первым запуском новой версии сохраняется снимок SQLite в Backups. Подробности выполненных проверок и оставшейся приёмки — docs/IMPLEMENTATION_PROGRESS.md; исходное ТЗ — docs/SPECIFICATION-0.8.txt.
+В версии 0.2.10 добавлены импорт справочников, привязка к регламентам и обновлённый экспорт в Excel. Перед первым запуском новой версии сохраняется снимок SQLite в Backups. Подробности выполненных проверок и оставшейся приёмки — docs/IMPLEMENTATION_PROGRESS.md; исходное ТЗ — docs/SPECIFICATION-0.8.txt.
 
 Общая проверка в пользовательском контексте Windows с .NET 10 SDK:
 

@@ -8,7 +8,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>SkyInsight.SetupUi</AssemblyName>
     <RootNamespace>SkyInsight.Setup</RootNamespace>
-    <Version>0.2.9</Version>
+    <Version>0.2.10</Version>
     <Product>Sky Insight</Product>
     <ApplicationIcon>..\SkyInsight\Assets\SkyInsight.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -55,7 +55,7 @@
        </Canvas>
       </Viewbox>
       <TextBlock x:Name="IntroTitle" Text="Sky Insight" Margin="0,18,0,0" FontSize="28" FontWeight="SemiBold" Foreground="#FFFFFF" HorizontalAlignment="Center" Opacity="0"/>
-      <TextBlock x:Name="IntroVersion" Text="Редакция 0.2.9" Margin="0,6,0,0" FontSize="14" Foreground="#A6A7AB" HorizontalAlignment="Center" Opacity="0"/>
+      <TextBlock x:Name="IntroVersion" Text="Редакция 0.2.10" Margin="0,6,0,0" FontSize="14" Foreground="#A6A7AB" HorizontalAlignment="Center" Opacity="0"/>
      </StackPanel>
      <DockPanel x:Name="Terms" Visibility="Collapsed">
       <TextBlock DockPanel.Dock="Top" Text="Пользовательское соглашение" FontSize="22" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,8,0,12"/>

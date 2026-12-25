@@ -11,12 +11,15 @@ namespace SkyInsight;
 public record ReportVersion(Job job,string versionId,string analyzed);
 public static class ReportWriter
 {
-    public static void Write(string file,IReadOnlyList<ReportVersion> versions,CancellationToken token=default)
+    public static void Write(string file,IReadOnlyList<ReportVersion> versions,CancellationToken token=default, HashSet<string>? sections=null)
     {
         using var book=new XLWorkbook();
         var overview=book.AddWorksheet("Обзор");int overviewRow=2;
         var flagSheet=book.AddWorksheet("Флаги оператора");int flagRow=2;
         var calls=book.AddWorksheet("Звонки");var checks=book.AddWorksheet("Проверки");var evidence=book.AddWorksheet("Доказательства");var info=book.AddWorksheet("Сведения");
+        bool Include(string section) => sections?.Contains(section) ?? section != "transcript";
+        var transcripts = Include("transcript") ? book.AddWorksheet("Расшифровки") : null;
+        var transcriptRow = 2;
         IXLWorksheet? overflow=null;int overflowRow=2,overflowId=0;
         void Cell(IXLWorksheet sheet,int row,int column,object? value){
             token.ThrowIfCancellationRequested();var cell=sheet.Cell(row,column);
@@ -38,8 +41,20 @@ public static class ReportWriter
                     cell.Value=text;break;
             }
         }
-        void Headers(IXLWorksheet sheet,string[] titles){for(int i=0;i<titles.Length;i++)Cell(sheet,1,i+1,titles[i]);}
-        void Row(IXLWorksheet sheet,int row,params object?[] values){for(int i=0;i<values.Length;i++)Cell(sheet,row,i+1,values[i]);}
+        void Row(IXLWorksheet sheet, int row, params object?[] values)
+        {
+            if (sheet == flagSheet && !Include("tags") || sheet == checks && !Include("checks") ||
+                sheet == evidence && !Include("evidence")) return;
+            int column = 0;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (!Include("status") && (sheet == overview && i is 6 or 10 || sheet == calls && i is 42 or 43 or 44)) continue;
+                if (!Include("tags") && (sheet == overview && i is 7 or 8 || sheet == calls && i == 45)) continue;
+                Cell(sheet, row, ++column, values[i]);
+            }
+        }
+        void Headers(IXLWorksheet sheet, string[] titles) => Row(sheet, 1, titles);
+        if (transcripts != null) Headers(transcripts, ["ID звонка", "Версия анализа", "Оператор", "Запись", "Расшифровка"]);
         string Str(JsonNode? node)=>node is JsonValue v&&v.TryGetValue<string>(out var value)?value:"";
         string Flag(JsonNode? node)=>node?.ToString() switch{"true"=>"да","false"=>"нет",null=>"",var text=>text};
         string FinalConflict(JsonObject source,JsonObject manual)=>manual.ContainsKey("conflict")?Flag(manual["conflict"]):Flag(source["conflict"]);
@@ -68,7 +83,8 @@ public static class ReportWriter
             var state=job.state switch{"ready"=>"Готово к проверке","queued"=>"В очереди","transcribing"=>"Распознавание","analyzing"=>"Анализ","needs-analysis"=>"Ожидает анализа","error"=>"Ошибка","cancelled"=>"Отменено","interrupted"=>"Прервано",_=>job.state};
             var finalStatus=Str(review["outcome"]);if(finalStatus.Length==0)finalStatus=Str(analysis["clientStatus"]);if(finalStatus.Length==0)finalStatus=Str(analysis["outcome"]);
             Row(overview,overviewRow++,Date(version.analyzed.Length>0?version.analyzed:job.created),job.person,job.centerName,job.title,job.duration>0?TimeSpan.FromSeconds(job.duration):null,state,finalStatus,Tags("FLAGGED"),Tags("REVIEW_REQUIRED"),Str(analysis["summary"]) is var brief && brief.Length>1000?brief[..1000]+"…":brief,Str(analysis["clientStatusReason"]),job.id);
-            foreach(var fact in (JsonNode.Parse(job.references) as JsonArray??new()).OfType<JsonObject>()){
+            if (transcripts != null) Row(transcripts, transcriptRow++, job.id, version.versionId, job.person, job.title, job.transcript);
+            if (Include("references")) foreach(var fact in (JsonNode.Parse(job.references) as JsonArray??new()).OfType<JsonObject>()){
                 if(referenceSheet==null){referenceSheet=book.Worksheets.Add("Справочники");Headers(referenceSheet,new[]{"ID звонка","ID версии анализа","ID значения","Ключ","Версия","Правильное значение","Единица","Источник","Действует с","Действует по","Автор","Дата создания"});}
                 Row(referenceSheet,referenceRow++,job.id,version.versionId,Str(fact["id"]),Str(fact["key"]),fact["version"]?.GetValue<int>(),Str(fact["value"]),Str(fact["unit"]),Str(fact["source"]),Str(fact["effectiveFrom"]),Str(fact["effectiveUntil"]),Str(fact["actor"]),Date(Str(fact["created"])));
             }
@@ -87,8 +103,8 @@ public static class ReportWriter
                 Row(checks,checkRow++,job.id,version.versionId,Date(job.created),job.person,job.regulationName,job.regulationVersion,checkId,Str(check["requirement"]),Str(check["regulationQuote"]),Str(check["requirementType"]),completeness=="не применимо"?"Не применимо":"Применимо / уточнить",completeness,Str(check["correctness"]),completeness is "недостаточно данных" or "требует проверки",Str(check["explanation"]),Str(check["missingInformation"]),Str(check["correctValue"]),Str(check["referenceQuote"]),Str(manual?["reason"]),completeness,Str(manual?["completeness"]),Str(manual?["reviewer"]),Date(Str(manual?["created"])),Str(manual?["correctness"]),check["checkedInterval"]?["startSeconds"]?.GetValue<double>(),check["checkedInterval"]?["endSeconds"]?.GetValue<double>(),job.recordingCoverage?.recordingComplete,job.recordingCoverage?.transcriptComplete,job.recordingCoverage?.reviewer,job.recordingCoverage?.reason,Date(job.recordingCoverage?.created??""),check["regulationSources"]?.ToJsonString(),Str(check["referenceId"]),check["referenceVersion"]?.GetValue<int>());
                 Evidence(job,version.versionId,checkId,check["evidence"],"Пункт регламента");
             }
-            Evidence(job,version.versionId,"",analysis["clientStatusEvidence"],"Статус клиента");
-            if(analysis["operatorFlags"] is JsonArray operatorFlags)foreach(var flag in operatorFlags){
+            if (Include("status")) Evidence(job,version.versionId,"",analysis["clientStatusEvidence"],"Статус клиента");
+            if(Include("tags") && analysis["operatorFlags"] is JsonArray operatorFlags)foreach(var flag in operatorFlags){
                 Row(flagSheet,flagRow++,job.id,version.versionId,Str(flag?["code"]),Str(flag?["label"]),Str(flag?["status"]),Str(flag?["explanation"]),flag?["limitations"]?.ToJsonString(),Str(flag?["regulationQuote"]),Str(flag?["expectedValue"]),Str(flag?["observedValue"]),Str(flag?["referenceId"]));
                 Evidence(job,version.versionId,"flag-"+Str(flag?["code"]),flag?["evidence"],"Флаг оператора");
             }
@@ -109,6 +125,9 @@ public static class ReportWriter
         };
         int infoRow=2;foreach(var item in settings)Row(info,infoRow++,item.Item1,item.Item2);
         overview.Position=1;calls.Position=2;flagSheet.Position=3;
+        if (!Include("checks")) checks.Delete();
+        if (!Include("evidence")) evidence.Delete();
+        if (!Include("tags")) flagSheet.Delete();
         book.Style.Font.FontName="Calibri";book.Style.Font.FontSize=11;book.Style.Font.FontColor=XLColor.FromHtml("#1F2428");
         foreach(var sheet in book.Worksheets)Present(sheet);
         void Present(IXLWorksheet sheet){
@@ -137,7 +156,7 @@ public static class ReportWriter
         }
         static (double width,bool wrap) ColumnShape(string title)=>title switch{
             "ID звонка" or "SHA-256 регламента" or "Внешний номер"=> (30,false),
-            "Флаги оператора" or "Теги требуют проверки" or "Основание" or "Ограничения" or "Основание статуса" or "Пункт регламента" or "Краткое содержание" or "Цитата" or "Фрагмент регламента" or "Объяснение" or "Требование"=> (44,true),
+            "Флаги оператора" or "Теги требуют проверки" or "Основание" or "Ограничения" or "Основание статуса" or "Пункт регламента" or "Краткое содержание" or "Расшифровка" or "Цитата" or "Фрагмент регламента" or "Объяснение" or "Требование"=> (44,true),
             "Причина исхода" or "Комментарий руководителя" or "Недостающие сведения" or "Правильное значение" or "Источник правильного значения" or "Ошибка" or "Значение"=> (38,true),
             "Дата добавления" or "Дата анализа" or "Дата проверки" or "Дата звонка (если известна)"=> (22,false),
             "Длительность" or "Версия регламента" or "Версия расшифровки" or "Смещение даты добавления" or "Начало, секунды" or "Конец, секунды"=> (16,false),

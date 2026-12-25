@@ -6,7 +6,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 namespace SkyInsight;
 public sealed record ReferenceFact(string id,string key,int version,string value,string unit,string source,string effectiveFrom,string effectiveUntil,string created,string actor,bool archived=false);
-public sealed class ReferenceStore
+public sealed partial class ReferenceStore
 {
     private SqliteConnection Open(){Directory.CreateDirectory(JobStore.DataDirectory);var db=new SqliteConnection("Data Source="+Path.Combine(JobStore.DataDirectory,"skyinsight.db"));db.Open();using var cmd=db.CreateCommand();cmd.CommandText="CREATE TABLE IF NOT EXISTS reference_facts(id TEXT PRIMARY KEY,keyName TEXT NOT NULL,version INTEGER NOT NULL,payload TEXT NOT NULL,UNIQUE(keyName,version))";cmd.ExecuteNonQuery();return db;}
     public List<ReferenceFact> List(){using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT payload FROM reference_facts ORDER BY keyName,version DESC";using var reader=cmd.ExecuteReader();var items=new List<ReferenceFact>();while(reader.Read())items.Add(JsonSerializer.Deserialize<ReferenceFact>(reader.GetString(0))!);return items;}

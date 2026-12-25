@@ -11,7 +11,12 @@ const path=require('path');
   const job={id:'fixture',title:'Учебный звонок.wav',person:'Тестовый оператор',operatorId:'synthetic',centerName:'Учебный центр',created:new Date().toISOString(),file:'fixture.wav',state:'ready',transcript:'[00:12] Оператор: Добрый день, меня зовут Анна.'+String.fromCharCode(10)+'[01:20] Клиент: Я уже оформил договор у конкурента.',analysis:JSON.stringify(analysis),error:'',review:'',duration:120,regulation:'Оператор должен представиться.',regulationName:'Вводные фразы',regulationVersion:1,basis:'Синтетический тест',audio:{name:'Test STT',model:'fixture'},dialog:{name:'Test LLM',model:'fixture'}};
   window.chrome=window.chrome||{};
   window.chrome.webview={addEventListener:(name,fn)=>handlers.add(fn),removeEventListener:(name,fn)=>handlers.delete(fn),postMessage:message=>{window.__requests.push(message);
-   const result=message.action==='connections.audit'?[{id:'audit-fixture',connectionId:'connection-audit-fixture',action:'connections.save',actor:'Synthetic administrator',created:'2026-11-28T10:00:00Z'}]:message.action==='references.list'?[]:message.action==='retention.read'?{callDays:null,reason:''}:message.action==='retention.preview'?{preview:{calls:[{id:'fixture',title:'Expired synthetic call',created:'2026-01-01'}]},token:'synthetic-token'}:message.action==='status'?{services:[]}:message.action==='connections.list'?[{id:'llm-test',name:'Synthetic LLM',provider:'local',kind:'dialog',endpoint:'http://127.0.0.1/v1',model:'test',enabled:true,approved:true,verified:true,timeout:120,auth:'bearer'}]:message.action==='jobs.get'?job:message.action==='jobs.page'?{items:[job],ids:[job.id],allIds:[job.id],total:1,page:1,pageSize:50,operators:[job.person],topics:[],stats:[]}:message.action==='jobs.list'?[job]:message.action==='directory.list'?{centers:[],operators:[]}:message.action==='regulations.list'?[{id:'rules-new',name:'New synthetic rules',version:2,created:'2026-11-01',hash:'synthetic',text:'New rules',blocks:'[]',effectiveFrom:'2026-01-01',effectiveUntil:'2026-12-31',archived:false}]:message.action==='jobs.versions'?[]:{ok:true};
+   const result=message.action==='jobs.exportPage' ? {
+     items: [{ ...job, date: job.created.slice(0,10), tags: [], outcome: 'Не определён' }],
+     total: 1, page: 1, pages: 1, matched: 0, ids: ['fixture'],
+     choices: { people: [job.person], tags: [], outcomes: ['Не определён'] }
+   } : message.action==='jobs.xlsx' ? { count: 1, name: 'test.xlsx', message: 'Готово' } :
+   message.action==='connections.audit'?[{id:'audit-fixture',connectionId:'connection-audit-fixture',action:'connections.save',actor:'Synthetic administrator',created:'2026-11-28T10:00:00Z'}]:message.action==='references.list'?[]:message.action==='retention.read'?{callDays:null,reason:''}:message.action==='retention.preview'?{preview:{calls:[{id:'fixture',title:'Expired synthetic call',created:'2026-01-01'}]},token:'synthetic-token'}:message.action==='status'?{services:[]}:message.action==='connections.list'?[{id:'llm-test',name:'Synthetic LLM',provider:'local',kind:'dialog',endpoint:'http://127.0.0.1/v1',model:'test',enabled:true,approved:true,verified:true,timeout:120,auth:'bearer'}]:message.action==='jobs.get'?job:message.action==='jobs.page'?{items:[job],ids:[job.id],allIds:[job.id],total:1,page:1,pageSize:50,operators:[job.person],topics:[],stats:[]}:message.action==='jobs.list'?[job]:message.action==='directory.list'?{centers:[],operators:[]}:message.action==='regulations.list'?[{id:'rules-new',name:'New synthetic rules',version:2,created:'2026-11-01',hash:'synthetic',text:'New rules',blocks:'[]',effectiveFrom:'2026-01-01',effectiveUntil:'2026-12-31',archived:false}]:message.action==='jobs.versions'?[]:{ok:true};
    queueMicrotask(()=>handlers.forEach(fn=>fn({data:{id:message.id,result}})));
   }};
  });
@@ -64,15 +69,17 @@ const path=require('path');
  await detail.getByLabel('Регламент повторного анализа').selectOption('rules-new');
  await detail.getByRole('button',{name:'Повторный анализ',exact:true}).click();
  await page.waitForFunction(()=>window.__requests.some(r=>r.action==='jobs.reanalyze'&&r.regulationId==='rules-new'&&r.dialogId==='llm-test'));
- await detail.getByRole('button',{name:'← Все звонки'}).click();
- await page.locator('.call-table input[type=checkbox]').check();
+ await detail.getByRole('button',{name:'Все звонки',exact:true}).click();
+
  await page.evaluate(()=>show('reports'));await page.waitForTimeout(400);
  await page.getByRole('button',{name:'Экспорт в Excel',exact:true}).click();
  const exportDialog=page.locator('.report-export-dialog');
  if(!await exportDialog.isVisible())throw Error('Export scope dialog missing');
- if(await exportDialog.locator('select').inputValue()!=='selected')throw Error('Selected scope not defaulted');
+ await exportDialog.locator('tbody input[type=checkbox]').check();
  if(!(await exportDialog.locator('.export-count').innerText()).includes('1'))throw Error('Export count missing');
- await exportDialog.getByRole('button',{name:'Выбрать файл и экспортировать',exact:true}).click();
+ await exportDialog.getByRole('button',{name:'Экспортировать',exact:true}).click();
+ await exportDialog.getByRole('heading',{name:'Отчёт сохранён'}).waitFor();
+ await exportDialog.getByRole('button',{name:'Закрыть'}).click();
  await exportDialog.waitFor({state:'detached',timeout:3000});
  const exported=await page.evaluate(()=>window.__requests.findLast(r=>r.action==='jobs.xlsx'));
  if(exported.jobIds.length!==1||exported.jobIds[0]!=='fixture')throw Error('Wrong export selection sent');

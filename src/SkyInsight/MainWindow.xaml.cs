@@ -115,6 +115,8 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
     private readonly CredentialStore credentials = new(Path.Combine(JobStore.DataDirectory,"credentials.dat"));
     private readonly Connections connections = new(Path.Combine(JobStore.DataDirectory,"connections.dat"));
     private readonly JobStore jobs = new();
+    private List<JobStore.ExportItem>? exportItems;
+    private string? exportSession;
     private readonly RetentionStore retention=new();
     private RetentionPreview? retentionPreview;
     private string retentionToken="";
@@ -170,6 +172,36 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
             }
             if(action=="directory.deleteCenter"){directory.DeleteCenter(root.GetProperty("centerId").GetString()??"",root.GetProperty("confirmation").GetString()??"");Reply(id,new{message="Колл-центр и его операторы удалены из справочника. История звонков сохранена."});return;}
             if(action=="directory.archive"){directory.Archive(root.GetProperty("entityId").GetString()!,root.GetProperty("center").GetBoolean(),!root.TryGetProperty("archived",out var archived)||archived.GetBoolean());Reply(id,new{message="Состояние справочника обновлено; история звонков сохранена."});return;}
+            if (action == "books.read")
+            {
+                var file = e.AdditionalObjects?.OfType<CoreWebView2File>().SingleOrDefault()
+                    ?? throw new InvalidOperationException("Выберите один файл.");
+                var path = file.Path;
+                Reply(id, await Task.Run(() => BookFile.Read(path)));
+                return;
+            }
+            if (action == "books.list") { Reply(id, new ReferenceStore().Books()); return; }
+            if (action == "books.version")
+            {
+                var bookId = root.GetProperty("bookId").GetString()!;
+                var version = root.GetProperty("version").GetInt32();
+                Reply(id, await Task.Run(() => new ReferenceStore().Version(bookId, version)));
+                return;
+            }
+            if (action == "books.publish")
+            {
+                var input = root.GetProperty("book").Deserialize<BookVersion>()!;
+                var published = await Task.Run(() => new ReferenceStore().Publish(input));
+                Reply(id, new { published.id, published.version });
+                return;
+            }
+            if (action == "books.link")
+            {
+                new ReferenceStore().Link(root.GetProperty("regulationId").GetString()!,
+                    root.GetProperty("ids").Deserialize<string[]>()!);
+                Reply(id, new { message = "Справочники подключены" });
+                return;
+            }
             if(action=="references.list"){Reply(id,new ReferenceStore().List());return;}
             if(action=="references.add"){var fact=new ReferenceStore().Add(root.GetProperty("key").GetString()??"",root.GetProperty("value").GetString()??"",root.GetProperty("unit").GetString()??"",root.GetProperty("source").GetString()??"",root.TryGetProperty("effectiveFrom",out var factFrom)?factFrom.GetString()??"":DateTime.Today.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),root.TryGetProperty("effectiveUntil",out var factUntil)?factUntil.GetString()??"":"");Reply(id,new{message="Новая версия справочного значения сохранена.",fact});return;}
             if(action=="references.delete"){new ReferenceStore().Delete(root.GetProperty("factId").GetString()!);Reply(id,new{message="Значение удалено из справочника."});return;}
@@ -209,6 +241,44 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
                 return;
             }
             if(action=="jobs.retry"){jobs.Retry(root.GetProperty("jobId").GetString()!,connections);Reply(id,new{message="Повтор поставлен в очередь."});return;}
+            if (action == "jobs.exportPage" || action == "jobs.exportClose")
+            {
+                var session = root.GetProperty("session").GetString()!;
+                if (action == "jobs.exportClose")
+                {
+                    if (session == exportSession) { exportItems = null; exportSession = null; }
+                    Reply(id, new { });
+                    return;
+                }
+                if (root.GetProperty("start").GetBoolean())
+                {
+                    exportSession = session;
+                    exportItems = null;
+                    var history = root.GetProperty("versions").Deserialize<Dictionary<string,string>>();
+                    var candidates = await Task.Run(() => jobs.ExportItems(history));
+                    if (session == exportSession) exportItems = candidates;
+                }
+                if (exportSession != session || exportItems == null)
+                    throw new InvalidOperationException("Откройте экспорт заново.");
+                Reply(id, JobStore.ExportPage(exportItems, root));
+                return;
+            }
+            if (action == "jobs.openWorkbook" || action == "jobs.showWorkbook")
+            {
+                var file = jobs.LastWorkbook;
+                if (!File.Exists(file) || !Path.GetExtension(file).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Файл отчёта недоступен.");
+                var launch = new System.Diagnostics.ProcessStartInfo { UseShellExecute = true };
+                if (action == "jobs.openWorkbook") launch.FileName = file;
+                else
+                {
+                    launch.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    launch.Arguments = "/select,\"" + file + "\"";
+                }
+                System.Diagnostics.Process.Start(launch);
+                Reply(id, new { });
+                return;
+            }
             if(action=="jobs.exportCancel"){exportCancellation?.Cancel();Reply(id,new{message="Отмена экспорта запрошена."});return;}
             if(action=="jobs.xlsx"){
                 if(exportCancellation!=null)throw new InvalidOperationException("Дождитесь текущего экспорта.");
@@ -216,7 +286,18 @@ var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;if(handle
                 try{
                     var ids=root.TryGetProperty("jobIds",out var values)?JsonSerializer.Deserialize<string[]>(values.GetRawText()):null;
                     var versions=root.TryGetProperty("versions",out var choices)?JsonSerializer.Deserialize<Dictionary<string,string>>(choices.GetRawText()):null;
-                    exportTask=jobs.ExportXlsx(ids,versions,cancellation.Token);Reply(id,await exportTask);
+                    if (root.TryGetProperty("session", out var sessionId))
+                    {
+                        if (exportItems == null || sessionId.GetString() != exportSession || ids == null)
+                            throw new InvalidOperationException("Обновите список записей.");
+                        var selected = ids.ToHashSet();
+                        var rows = exportItems.Where(r => selected.Contains(r.id)).ToList();
+                        if (rows.Count != selected.Count) throw new InvalidOperationException("Выбор устарел.");
+                        versions = rows.Where(r => r.version != "").ToDictionary(r => r.id, r => r.version);
+                    }
+                    var sections = root.TryGetProperty("sections", out var parts) ? parts.Deserialize<HashSet<string>>() : null;
+                    exportTask = jobs.ExportXlsx(ids, versions, cancellation.Token, sections);
+                    Reply(id, await exportTask);
                 }finally{exportCancellation=null;exportTask=null;}
                 return;
             }
